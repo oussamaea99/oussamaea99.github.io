@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>شاشات طايرة</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif;background:#0d1117;color:#f0f3f6}
+#start{min-height:100vh;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:28px;max-width:520px;margin:auto}
+h1{font-size:34px;line-height:1.1;margin:0}
+p{margin:0;color:#b8c2cc}
+.btn{display:block;width:100%;min-height:52px;border:0;border-radius:14px;font:600 17px system-ui,sans-serif;cursor:pointer}
+.main{background:#ff6a3d;color:#fff}
+.alt{background:#222b36;color:#f0f3f6}
+.btn:disabled{opacity:.45}
+#status{font-size:14px;color:#ffb38f;min-height:22px}
+#files{font-size:14px;color:#8fd3a8}
+#overlay{display:none;position:fixed;inset:0;pointer-events:none}
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:12px 10px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.65));pointer-events:auto}
+#bar button{min-height:48px;min-width:64px;padding:0 14px;border:0;border-radius:12px;background:rgba(20,26,34,.85);color:#fff;font:600 15px system-ui,sans-serif}
+#bar button.hot{background:#ff6a3d}
+#hint{position:absolute;top:calc(14px + env(safe-area-inset-top));left:12px;right:12px;text-align:center;font-size:15px;background:rgba(0,0,0,.55);border-radius:12px;padding:8px 12px}
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>شاشات طايرة في غرفتك</h1>
+  <p>اختر فيديوهات من جوالك (اختياري)، وبعدين اضغط «ابدأ». وجّه الكاميرا على الأرض أو الطاولة شوي حتى يتعرف على المكان.</p>
+  <label class="btn alt" style="display:flex;align-items:center;justify-content:center">اختر فيديوهات
+    <input id="pick" type="file" accept="video/*" multiple hidden>
+  </label>
+  <div id="files">ما اخترت فيديوهات، بتظهر شاشات تجريبية.</div>
+  <button id="go" class="btn main" disabled>جاري الفحص...</button>
+  <div id="status"></div>
+</div>
+
+<div id="overlay">
+  <div id="hint">حرّك الجوال ببطء حتى تظهر الدائرة، بعدين اضغط «+ شاشة»</div>
+  <div id="bar">
+    <button id="add" class="hot">+ شاشة</button>
+    <button id="move">نقل</button>
+    <button id="big">تكبير</button>
+    <button id="small">تصغير</button>
+    <button id="play">⏯</button>
+    <button id="del">حذف</button>
+    <button id="exit">خروج</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const $ = id => document.getElementById(id);
+const status = t => { $('status').textContent = t; };
+const hint = t => { $('hint').textContent = t; };
+
+let videos = [];        // HTMLVideoElement list from picked files
+let videoIndex = 0;
+$('pick').addEventListener('change', e => {
+  videos.forEach(v => URL.revokeObjectURL(v.src));
+  videos = [...e.target.files].map(f => {
+    const v = document.createElement('video');
+    v.src = URL.createObjectURL(f);
+    v.loop = true; v.muted = true; v.playsInline = true; v.crossOrigin = 'anonymous';
+    return v;
+  });
+  $('files').textContent = videos.length ? `اخترت ${videos.length} فيديو ✓` : 'ما اخترت فيديوهات، بتظهر شاشات تجريبية.';
+});
+
+// ---- support check ----
+(async () => {
+  if (!window.isSecureContext) { status('لازم تفتح الصفحة من رابط https.'); $('go').textContent = 'غير متاح'; return; }
+  if (!navigator.xr) { status('المتصفح ما يدعم WebXR. استعمل Chrome على أندرويد.'); $('go').textContent = 'غير متاح'; return; }
+  const ok = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+  if (!ok) { status('جهازك أو المتصفح ما يدعم الواقع المعزز. ثبّت «Google Play Services for AR» من Play Store.'); $('go').textContent = 'غير متاح'; return; }
+  $('go').disabled = false; $('go').textContent = 'ابدأ';
+})();
+
+// ---- three.js scene ----
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.domElement.style.display = 'none';
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 30);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+
+const reticle = new THREE.Mesh(
+  new THREE.RingGeometry(0.06, 0.08, 32).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xff6a3d })
+);
+reticle.matrixAutoUpdate = false; reticle.visible = false;
+scene.add(reticle);
+
+const screens = [];     // {group, frame, update(), video?}
+let selected = null;
+let moveMode = false;
+
+function demoTexture(n) {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 360;
+  const ctx = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  const hue = (n * 67) % 360;
+  const update = t => {
+    const g = ctx.createLinearGradient(0, 0, 640, 360);
+    g.addColorStop(0, `hsl(${(hue + t * 20) % 360},70%,45%)`);
+    g.addColorStop(1, `hsl(${(hue + 120 + t * 20) % 360},70%,25%)`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 640, 360);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+    ctx.font = 'bold 72px system-ui'; ctx.fillText(new Date().toLocaleTimeString('ar'), 320, 170);
+    ctx.font = '32px system-ui'; ctx.fillText('شاشة ' + (n + 1), 320, 240);
+    tex.needsUpdate = true;
+  };
+  return { tex, update };
+}
+
+function makeScreen(position) {
+  const n = screens.length;
+  let tex, update = () => {}, video = null, aspect = 16 / 9;
+  if (videos.length) {
+    video = videos[videoIndex++ % videos.length];
+    video.play().catch(() => {});
+    tex = new THREE.VideoTexture(video);
+    if (video.videoWidth) aspect = video.videoWidth / video.videoHeight;
+  } else {
+    const d = demoTexture(n); tex = d.tex; update = d.update;
+  }
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const w = 0.8, h = w / aspect;
+  const group = new THREE.Group();
+  const frame = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.04, h + 0.04), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  panel.position.z = 0.002;
+  group.add(frame, panel);
+  placeGroup(group, position);
+  scene.add(group);
+  const s = { group, frame, panel, update, video };
+  screens.push(s);
+  select(s);
+}
+
+// put a screen at a point, raised a bit, turned to face the viewer (upright)
+function placeGroup(group, position) {
+  group.position.copy(position);
+  const cam = renderer.xr.getCamera();
+  const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  group.lookAt(camPos.x, group.position.y, camPos.z);
+}
+
+function targetPoint() {
+  if (reticle.visible) {
+    const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+    p.y += 0.35;
+    return p;
+  }
+  // fallback: 1.2 m in front of the camera
+  const cam = renderer.xr.getCamera();
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+  return new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld).addScaledVector(dir, 1.2);
+}
+
+function select(s) {
+  if (selected) selected.frame.material.color.set(0x111111);
+  selected = s;
+  if (s) s.frame.material.color.set(0xff6a3d);
+  setMove(false);
+}
+function setMove(on) {
+  moveMode = on && !!selected;
+  $('move').classList.toggle('hot', moveMode);
+  hint(moveMode ? 'وجّه الدائرة للمكان الجديد واضغط على الشاشة' : selected ? 'اضغط على أي شاشة لتحديدها' : 'حرّك الجوال ببطء حتى تظهر الدائرة، بعدين اضغط «+ شاشة»');
+}
+
+// ---- buttons ----
+const overlay = $('overlay');
+overlay.addEventListener('beforexrselect', e => e.preventDefault()); // taps on buttons are not AR taps
+$('add').onclick = () => makeScreen(targetPoint());
+$('move').onclick = () => setMove(!moveMode);
+$('big').onclick = () => selected && selected.group.scale.multiplyScalar(1.2);
+$('small').onclick = () => selected && selected.group.scale.multiplyScalar(1 / 1.2);
+$('play').onclick = () => { const v = selected?.video; if (v) v.paused ? v.play() : v.pause(); };
+$('del').onclick = () => {
+  if (!selected) return;
+  scene.remove(selected.group);
+  selected.video?.pause();
+  screens.splice(screens.indexOf(selected), 1);
+  selected = null; select(screens[screens.length - 1] || null);
+};
+$('exit').onclick = () => renderer.xr.getSession()?.end();
+
+// ---- AR session ----
+let hitSource = null;
+$('go').onclick = async () => {
+  videos.forEach(v => v.play().then(() => v.pause()).catch(() => {})); // unlock playback with this tap
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: overlay }
+    });
+    overlay.style.display = 'block';
+    $('start').style.display = 'none';
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    const viewer = await session.requestReferenceSpace('viewer');
+    hitSource = await session.requestHitTestSource({ space: viewer });
+    session.addEventListener('select', onTap);
+    session.addEventListener('end', () => {
+      hitSource = null; overlay.style.display = 'none'; $('start').style.display = 'flex';
+      screens.forEach(s => { s.video?.pause(); scene.remove(s.group); });
+      screens.length = 0; selected = null; videoIndex = 0;
+    });
+  } catch (err) {
+    status('ما قدرت أبدأ: ' + err.message);
+  }
+};
+
+const raycaster = new THREE.Raycaster();
+function onTap(e) {
+  const pose = e.frame.getPose(e.inputSource.targetRaySpace, renderer.xr.getReferenceSpace());
+  if (!pose) return;
+  if (moveMode && selected) { placeGroup(selected.group, targetPoint()); setMove(false); return; }
+  const m = new THREE.Matrix4().fromArray(pose.transform.matrix);
+  raycaster.ray.origin.setFromMatrixPosition(m);
+  raycaster.ray.direction.set(0, 0, -1).transformDirection(m);
+  const hit = raycaster.intersectObjects(screens.map(s => s.panel))[0];
+  if (hit) select(screens.find(s => s.panel === hit.object));
+}
+
+const clock = new THREE.Clock();
+let lastDraw = -1;
+renderer.setAnimationLoop((t, frame) => {
+  if (frame && hitSource) {
+    const hits = frame.getHitTestResults(hitSource);
+    const pose = hits[0]?.getPose(renderer.xr.getReferenceSpace());
+    reticle.visible = !!pose;
+    if (pose) reticle.matrix.fromArray(pose.transform.matrix);
+  }
+  const et = clock.getElapsedTime();
+  if (et - lastDraw > 0.25) { lastDraw = et; screens.forEach(s => s.update(et)); } // demo screens redraw 4x/sec
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => renderer.setSize(innerWidth, innerHeight));
+</script>
+</body>
+</html>
