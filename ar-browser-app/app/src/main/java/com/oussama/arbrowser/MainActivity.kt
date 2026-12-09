@@ -1,7 +1,12 @@
 package com.oussama.arbrowser
 
 import android.annotation.SuppressLint
-import android.app.Activity
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.view.InputDevice
+import androidx.activity.ComponentActivity
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -49,6 +54,7 @@ import java.net.URLEncoder
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -58,7 +64,7 @@ import kotlin.math.tan
  * are recomputed every frame from the phone's rotation, so it stays put in the virtual world while
  * touch, keyboard and log-ins keep working like a normal browser.
  */
-class MainActivity : Activity(), SensorEventListener {
+class MainActivity : ComponentActivity(), SensorEventListener {
 
     private val vfov = 70f                 // vertical field of view, shared with SkyRenderer
     private val panelW = 1080              // a browser's own size in pixels, before scaling
@@ -163,6 +169,8 @@ class MainActivity : Activity(), SensorEventListener {
         }
         root.addView(gl, FrameLayout.LayoutParams(-1, -1))
         root.addView(buildControls(), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        handOverlay = HandOverlay(this).apply { translationZ = 3000f }
+        root.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
 
         val items = Env.items(this)
@@ -201,7 +209,7 @@ class MainActivity : Activity(), SensorEventListener {
         "center_focus_strong" to "🎯", "tune" to "🎚", "expand_more" to "⌄", "expand_less" to "⌃",
         "zoom_in" to "🔍", "zoom_out" to "🔎", "arrow_upward" to "⬆", "arrow_downward" to "⬇",
         "arrow_back" to "‹", "refresh" to "⟳", "close" to "✕", "crop_portrait" to "▯",
-        "crop_landscape" to "▭", "public" to "🌐", "image" to "🖼"
+        "crop_landscape" to "▭", "public" to "🌐", "image" to "🖼", "pan_tool" to "✋"
     )
 
     private fun iconView(name: String, sp: Float, color: Int = Color.WHITE) = TextView(this).apply {
@@ -226,6 +234,81 @@ class MainActivity : Activity(), SensorEventListener {
         background = glass(size / 2f)
         layoutParams = LinearLayout.LayoutParams(size, size)
         setOnClickListener { action() }
+    }
+
+    // ---------------- hand tracking ----------------
+
+    private lateinit var handOverlay: HandOverlay
+    private var tracker: HandTracker? = null
+    private var handOn = false
+    private lateinit var handIcon: TextView
+    private var pinching = false
+    private var downTime = 0L
+    private var curX = -1f
+    private var curY = -1f
+
+    private fun toggleHands() {
+        if (handOn) { stopHands(); return }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startHands()
+        else requestPermissions(arrayOf(Manifest.permission.CAMERA), CAM)
+    }
+
+    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(req, perms, res)
+        if (req == CAM && res.firstOrNull() == PackageManager.PERMISSION_GRANTED) startHands()
+        else if (req == CAM) hint("تتبّع اليد يحتاج إذن الكاميرا", long = true)
+    }
+
+    private fun startHands() {
+        handOn = true
+        (handIcon.parent as View).background = GradientDrawable().apply { cornerRadius = 40f; setColor(0x665AA9FF) }
+        tracker = HandTracker(this, ::onHand) { msg -> runOnUiThread { hint("مشكلة في تتبّع اليد: $msg", long = true); stopHands() } }
+            .also { it.start() }
+        hint("ارفع يدك قدام الكاميرا الخلفية • قرّب الإبهام من السبابة للضغط، وحرّك وأنت قارص للسحب", long = true)
+    }
+
+    private fun stopHands() {
+        handOn = false
+        (handIcon.parent as View).background = GradientDrawable().apply { cornerRadius = 40f; setColor(0x00000000) }
+        tracker?.stop(); tracker = null
+        endPinch()
+        handOverlay.clear()
+    }
+
+    /** One camera result: draw the hand, move the pointer, turn pinches into touches. */
+    private fun onHand(lm: List<NormalizedLandmark>?, iw: Int, ih: Int) = runOnUiThread {
+        if (!handOn) return@runOnUiThread
+        if (lm == null || lm.size < 21) { endPinch(); handOverlay.clear(); curX = -1f; return@runOnUiThread }
+        // camera picture → screen, filling the screen like a cropped photo
+        val w = root.width.toFloat(); val h = root.height.toFloat()
+        val k = maxOf(w / iw, h / ih)
+        val ox = (w - iw * k) / 2; val oy = (h - ih * k) / 2
+        val pts = FloatArray(42)
+        for (i in 0 until 21) { pts[i * 2] = lm[i].x() * iw * k + ox; pts[i * 2 + 1] = lm[i].y() * ih * k + oy }
+        fun d(a: Int, b: Int) = hypot(pts[a * 2] - pts[b * 2], pts[a * 2 + 1] - pts[b * 2 + 1])
+        val ratio = d(4, 8) / maxOf(d(0, 9), 1f)                  // thumb–index gap relative to hand size
+        val rx = (pts[4 * 2] + pts[8 * 2]) / 2; val ry = (pts[4 * 2 + 1] + pts[8 * 2 + 1]) / 2   // between thumb tip and index tip
+        if (curX < 0) { curX = rx; curY = ry } else { curX += (rx - curX) * 0.45f; curY += (ry - curY) * 0.45f }
+        when {
+            !pinching && ratio < 0.28f -> { pinching = true; downTime = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN) }
+            pinching && ratio > 0.42f -> endPinch()
+            pinching -> touch(MotionEvent.ACTION_MOVE)
+        }
+        handOverlay.show(pts, curX, curY, pinching)
+    }
+
+    private fun endPinch() {
+        if (!pinching) return
+        pinching = false
+        touch(MotionEvent.ACTION_UP)
+    }
+
+    /** Send a pretend finger touch at the pointer, as if the screen were tapped there. */
+    private fun touch(action: Int) {
+        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, curX, curY, 0)
+        e.source = InputDevice.SOURCE_TOUCHSCREEN
+        root.dispatchTouchEvent(e)
+        e.recycle()
     }
 
     private var hintView: TextView? = null
@@ -436,13 +519,14 @@ class MainActivity : Activity(), SensorEventListener {
             addDock(this, "zoom_out", "صغّر") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } }
             addDock(this, "arrow_upward", "أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } }
             addDock(this, "arrow_downward", "أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } }
+            addDock(this, "center_focus_strong", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
         }
         val main = LinearLayout(this)
         addDock(main, "apps", "تطبيقات") { showApps() }
         addDock(main, "landscape", "بيئات") { showEnvs() }
         addDock(main, "add", "شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) }
         lockIcon = addDock(main, "lock", "تثبيت") { toggleLock() }
-        addDock(main, "center_focus_strong", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
+        handIcon = addDock(main, "pan_tool", "اليد") { toggleHands() }
         addDock(main, "tune", "تحكم") { tuneRow.visibility = if (tuneRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
         addDock(main, "expand_more", "إخفاء") { setControlsVisible(false) }
         dock.addView(tuneRow, LinearLayout.LayoutParams(-1, -2))
@@ -879,6 +963,7 @@ class MainActivity : Activity(), SensorEventListener {
         else sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
         gl.onResume()
         screens.forEach { it.web.onResume() }
+        if (handOn && tracker == null) startHands()
         Choreographer.getInstance().postFrameCallback(frame)
     }
 
@@ -887,6 +972,7 @@ class MainActivity : Activity(), SensorEventListener {
         sensors.unregisterListener(this)
         gl.onPause()
         screens.forEach { it.web.onPause() }
+        if (handOn) { tracker?.stop(); tracker = null; endPinch(); handOverlay.clear() }   // camera off while away
         saveScreens()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -900,5 +986,5 @@ class MainActivity : Activity(), SensorEventListener {
         if (web != null && web.canGoBack()) web.goBack() else super.onBackPressed()
     }
 
-    companion object { private const val PICK = 7 }
+    companion object { private const val PICK = 7; private const val CAM = 8 }
 }

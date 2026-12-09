@@ -33,6 +33,11 @@ jobs:
           curl -fsSL -o ar-browser-app/app/src/main/assets/fonts/icons.otf \
             "https://github.com/google/material-design-icons/raw/master/font/MaterialIconsRound-Regular.otf"
           ls -l ar-browser-app/app/src/main/assets/fonts
+      - name: Fetch hand model (MediaPipe, Apache 2.0)
+        run: |
+          curl -fsSL -o ar-browser-app/app/src/main/assets/hand_landmarker.task \
+            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
+          ls -l ar-browser-app/app/src/main/assets/hand_landmarker.task
       - name: Build APK
         run: gradle -p ar-browser-app assembleDebug --no-daemon
       - name: Publish APK as a download
