@@ -211,9 +211,11 @@ function render() {
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
   // reuse bubbles that did not change, so photos and voice notes are not rebuilt every time
   const frag = document.createDocumentFragment(), keep = new Map();
-  let lastDay = '';
+  let lastDay = '', prev = null;
   for (const m of msgs) {
     const day = new Date(m.t).toDateString();
+    const cont = prev && prev.from === m.from && day === lastDay && m.t - prev.t < 5 * 60000;
+    prev = m;
     if (day !== lastDay) {
       lastDay = day;
       const d = document.createElement('div'); d.className = 'day';
@@ -223,6 +225,7 @@ function render() {
     const sig = m.id + JSON.stringify(m.react);
     let el = bubbles.get(sig);
     if (!el) el = bubble(m);
+    el.classList.toggle('cont', !!cont);
     keep.set(sig, el);
     frag.appendChild(el);
   }
@@ -234,7 +237,8 @@ function render() {
 
 function bubble(m) {
   const el = document.createElement('div');
-  el.className = 'm ' + (m.from === uid ? 'me' : 'them') + (m.kind === 'heart' ? ' heart' : m.kind === 'sticker' ? ' sticker' : '');
+  el.className = 'm new ' + (m.from === uid ? 'me' : 'them') + (m.kind === 'heart' ? ' heart' : m.kind === 'sticker' ? ' sticker' : m.kind === 'img' ? ' photo' : '');
+  el.addEventListener('animationend', () => el.classList.remove('new'), { once: true });
   el.dataset.id = m.id; el.dataset.t = m.t;
   if (m.kind === 'img') {
     const img = new Image(); img.src = m.data; img.onclick = () => { $('viewImg').src = m.data; $('viewer').classList.add('on'); };
