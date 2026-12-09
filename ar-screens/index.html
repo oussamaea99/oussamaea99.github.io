@@ -40,6 +40,8 @@ p{margin:0;color:#b8c2cc}
   <div id="bar">
     <button id="add" class="hot">+ شاشة</button>
     <button id="move">نقل</button>
+    <button id="far">أبعد</button>
+    <button id="near">أقرب</button>
     <button id="big">تكبير</button>
     <button id="small">تصغير</button>
     <button id="play">⏯</button>
@@ -196,6 +198,16 @@ const overlay = $('overlay');
 for (const el of [$('bar'), $('hint')]) el.addEventListener('beforexrselect', e => e.preventDefault()); // taps on buttons are not AR taps
 $('add').onclick = () => makeScreen(targetPoint());
 $('move').onclick = () => setMove(!moveMode);
+// push the selected screen away from / toward the phone along the line between them
+function nudge(step) {
+  if (!selected) return;
+  const camPos = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+  const g = selected.group, dir = g.position.clone().sub(camPos);
+  const d = Math.min(Math.max(dir.length() + step, 0.3), 15);
+  placeGroup(g, camPos.add(dir.setLength(d)));
+}
+$('far').onclick = () => nudge(0.4);
+$('near').onclick = () => nudge(-0.4);
 $('big').onclick = () => selected && selected.group.scale.multiplyScalar(1.2);
 $('small').onclick = () => selected && selected.group.scale.multiplyScalar(1 / 1.2);
 $('play').onclick = () => { const v = selected?.video; if (v) v.paused ? v.play() : v.pause(); };
