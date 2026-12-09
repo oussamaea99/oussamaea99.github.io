@@ -60,14 +60,19 @@ class MainActivity : Activity(), SensorEventListener {
 
     private val vfov = 70f                 // vertical field of view, shared with SkyRenderer
     private val panelW = 1080              // a browser's own size in pixels, before scaling
-    private val panelH = 820
+    private val tallH = 1500               // tall screen suits phone versions of sites
+    private val wideH = 820
     private val maxScreens = 4
 
     /** One floating browser. yaw: radians clockwise from the start direction; pitch: radians up. */
     private inner class Screen(
         val panel: SelectFrame, val web: WebView, val urlBox: EditText,
-        var yaw: Float, var pitch: Float, var dist: Float = 2f, var worldW: Float = 1.6f
-    ) { var mobileUA = "" }
+        var yaw: Float, var pitch: Float, var dist: Float = 2f, var worldW: Float = 1.1f
+    ) {
+        var mobileUA = ""
+        var tall = true
+        val h get() = if (tall) tallH else wideH
+    }
 
     /** A site in the app menu. desktop: the site only works with a computer browser (e.g. WhatsApp Web). */
     private data class App(val label: String, val url: String, val domain: String, val desktop: Boolean = false)
@@ -219,6 +224,7 @@ class MainActivity : Activity(), SensorEventListener {
         val web = WebView(this)
         val s = Screen(panel, web, urlBox, yaw, pitch)
 
+        handle.addView(smallButton("▭") { toggleShape(s) }.also { shapeBtn -> s.panel.tag = shapeBtn })
         handle.addView(smallButton("✕") { closeScreen(s) })
         bar.addView(smallButton("‹") { if (web.canGoBack()) web.goBack() })
         bar.addView(urlBox, LinearLayout.LayoutParams(0, -2, 1f))
@@ -246,11 +252,19 @@ class MainActivity : Activity(), SensorEventListener {
         panel.addView(col, FrameLayout.LayoutParams(-1, -1))
         panel.onTouchStart = { select(s) }
 
-        root.addView(panel, root.childCount - 1, FrameLayout.LayoutParams(panelW, panelH, Gravity.TOP or Gravity.START))
+        root.addView(panel, root.childCount - 1, FrameLayout.LayoutParams(panelW, s.h, Gravity.TOP or Gravity.START))
         screens.add(s)
         web.loadUrl(url)
         select(s)
         return s
+    }
+
+    /** Switch a screen between tall and wide; keep its width in the world the same. */
+    private fun toggleShape(s: Screen) {
+        s.tall = !s.tall
+        s.panel.layoutParams = (s.panel.layoutParams as FrameLayout.LayoutParams).apply { height = s.h }
+        (s.panel.tag as? Button)?.text = if (s.tall) "▭" else "▯"
+        if (!s.tall) s.worldW = maxOf(s.worldW, 1.6f)
     }
 
     private fun closeScreen(s: Screen) {
@@ -318,27 +332,57 @@ class MainActivity : Activity(), SensorEventListener {
 
     // ---------------- controls ----------------
 
+    private lateinit var controls: View
+    private lateinit var showControlsBtn: View
+
     private fun buildControls(): View {
+        val holder = FrameLayout(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(12, 12, 12, 36)
+            setPadding(10, 10, 10, 30)
             setBackgroundColor(0x99000000.toInt())
         }
-        lockBtn = controlButton("🔒 ثبّت قدامي") { toggleLock() }
-        box.addView(row(listOf(
-            controlButton("📱 التطبيقات") { showApps() },
-            controlButton("🌄 البيئات") { showEnvs() },
+        lockBtn = toolButton("🔒", "تثبيت") { toggleLock() }
+        box.addView(equalRow(listOf(
+            toolButton("📱", "تطبيقات") { showApps() },
+            toolButton("🌄", "بيئات") { showEnvs() },
+            toolButton("➕", "شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) },
             lockBtn,
-            controlButton("➕ شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) },
-            controlButton("🎯 قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
+            toolButton("🎯", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
         )))
-        box.addView(row(listOf(
-            controlButton("تكبير") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } },
-            controlButton("تصغير") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } },
-            controlButton("أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } },
-            controlButton("أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } }
+        box.addView(equalRow(listOf(
+            toolButton("🔍", "كبّر") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } },
+            toolButton("🔎", "صغّر") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } },
+            toolButton("⬆️", "أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } },
+            toolButton("⬇️", "أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } },
+            toolButton("⌄", "إخفاء") { setControlsVisible(false) }
         )))
-        return box
+        controls = box
+        showControlsBtn = toolButton("⌃", "الأزرار") { setControlsVisible(true) }.apply { visibility = View.GONE }
+        holder.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        holder.addView(showControlsBtn, FrameLayout.LayoutParams(220, 150, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 40 })
+        return holder
+    }
+
+    private fun setControlsVisible(on: Boolean) {
+        controls.visibility = if (on) View.VISIBLE else View.GONE
+        showControlsBtn.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
+    private fun equalRow(items: List<View>) = LinearLayout(this).apply {
+        items.forEach { addView(it, LinearLayout.LayoutParams(0, 150, 1f).apply { setMargins(6, 6, 6, 6) }) }
+    }
+
+    private fun toolButton(icon: String, label: String, action: () -> Unit) = Button(this).apply {
+        text = "$icon\n$label"
+        isAllCaps = false
+        textSize = 12f
+        setLineSpacing(0f, 0.9f)
+        setTextColor(Color.WHITE)
+        setPadding(0, 0, 0, 0)
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+        background = GradientDrawable().apply { setColor(0xCC1E2630.toInt()); cornerRadius = 24f }
+        setOnClickListener { action() }
     }
 
     private fun openApp(a: App, newScreen: Boolean) {
@@ -591,7 +635,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun toggleLock() {
         if (!locked && selected == null) return
         locked = !locked
-        lockBtn.text = if (locked) "🔓 فك التثبيت" else "🔒 ثبّت قدامي"
+        lockBtn.text = if (locked) "🔓\nفك" else "🔒\nتثبيت"
         if (!locked) selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p }
     }
 
@@ -652,11 +696,11 @@ class MainActivity : Activity(), SensorEventListener {
     private fun place(s: Screen, w: Float, h: Float, f: Float) {
         val p = s.panel
         p.pivotX = panelW / 2f
-        p.pivotY = panelH / 2f
+        p.pivotY = s.h / 2f
         if (locked && s == selected) {
-            val k = w * 0.94f / panelW
+            val k = minOf(w * 0.94f / panelW, h * 0.62f / s.h)
             p.translationX = w / 2 - panelW / 2f
-            p.translationY = h * 0.36f - panelH / 2f
+            p.translationY = h * 0.38f - s.h / 2f
             p.scaleX = k; p.scaleY = k; p.rotation = 0f
             p.translationZ = 100f
             p.visibility = View.VISIBLE
@@ -676,7 +720,7 @@ class MainActivity : Activity(), SensorEventListener {
         val d = -pz
         val k = f * s.worldW / (panelW * d)
         p.translationX = w / 2 + f * px / d - panelW / 2f
-        p.translationY = h / 2 - f * py / d - panelH / 2f
+        p.translationY = h / 2 - f * py / d - s.h / 2f
         p.scaleX = k; p.scaleY = k
         p.rotation = Math.toDegrees(atan2(upx, upy).toDouble()).toFloat()
         p.translationZ = (20f - d).coerceAtLeast(0f)            // nearer screens drawn on top
