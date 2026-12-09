@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val panelW = 1080              // a browser's own size in pixels, before scaling
     private val tallH = 1500               // tall screen suits phone versions of sites
     private val wideH = 820
-    private val chromeH = 150              // the strip under each window: close · grab bar · shape
+    private val chromeH = 250              // under each window: floating toolbar, then the grab bar
     private val maxScreens = 4
 
     /** One floating browser. yaw: radians clockwise from the start direction; pitch: radians up. */
@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lateinit var shapeIcon: TextView
         var app: App? = null       // shown as this app (title + icon) instead of an address bar
         lateinit var titleBox: LinearLayout
+        lateinit var bar: View
         var appear = 0f            // 0 → 1 while the window opens (it grows in)
         var pan = 0f               // where its sound should come from: -1 left … 1 right
         var gain = 1f              // quieter when far away
@@ -321,7 +322,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         "open_in_full" to "⤢", "movie" to "🎞", "volume_off" to "🔇", "waves" to "🌊", "water_drop" to "💧",
         "air" to "💨", "local_fire_department" to "🔥", "nights_stay" to "🌙",
         "edit_note" to "📝", "calculate" to "🧮", "schedule" to "⏰", "wb_sunny" to "☀️", "photo_library" to "🖼",
-        "play_circle" to "▶️", "language" to "🌐"
+        "play_circle" to "▶️", "language" to "🌐", "arrow_forward" to "›", "link" to "🔗"
     )
 
     private fun iconView(name: String, sp: Float, color: Int = Color.WHITE) = TextView(this).apply {
@@ -653,33 +654,43 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         bar.addView(iconView("arrow_back", 22f).apply { setOnClickListener { if (web.canGoBack()) web.goBack() } }, LinearLayout.LayoutParams(96, 96))
         bar.addView(urlBox, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(10, 0, 10, 0) })
-        // app title (icon + name) in place of the address; long press shows the address again
-        s.titleBox = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            setOnLongClickListener { setApp(s, null); hint("وضع المتصفح: تقدر تكتب رابط"); true }
-        }
-        bar.addView(s.titleBox, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(10, 0, 10, 0) })
         bar.addView(iconView("refresh", 22f).apply { setOnClickListener { web.reload() } }, LinearLayout.LayoutParams(96, 96))
         urlBox.setOnEditorActionListener { _, _, _ -> go(s, urlBox.text.toString()); true }
+        s.bar = bar
         card.addView(bar, LinearLayout.LayoutParams(-1, -2))
         setupWeb(s)
         card.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-        setApp(s, appFor(url))
 
-        // under the window: close · grab bar · shape (like a headset's window controls)
-        val chrome = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        chrome.addView(circleButton("close", 104) { closeScreen(s) })
-        val gripArea = FrameLayout(this)
-        val pill = View(this).apply { background = GradientDrawable().apply { setColor(0xB3FFFFFF.toInt()); cornerRadius = 20f } }
-        gripArea.addView(pill, FrameLayout.LayoutParams(320, 30, Gravity.CENTER))
-        chrome.addView(gripArea, LinearLayout.LayoutParams(440, chromeH))
-        s.grip = pill
-        val shape = circleButton("crop_landscape", 104) { toggleShape(s) }
+        // under the window, like a headset: a small floating toolbar, then the grab bar
+        fun tool(icon: String, action: () -> Unit) = iconView(icon, 21f).apply {
+            setOnClickListener { animate().scaleX(0.85f).scaleY(0.85f).setDuration(70).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(110).start() }.start(); action() }
+        }
+        val tools = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(26, 0, 26, 0)
+            background = glass(60f, 0xCC151A22.toInt(), 0x30FFFFFF)
+        }
+        s.titleBox = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(4, 0, 14, 0) }
+        tools.addView(s.titleBox, LinearLayout.LayoutParams(-2, 104))
+        tools.addView(tool("arrow_back") { if (web.canGoBack()) web.goBack() }, LinearLayout.LayoutParams(100, 104))
+        tools.addView(tool("arrow_forward") { if (web.canGoForward()) web.goForward() }, LinearLayout.LayoutParams(100, 104))
+        tools.addView(tool("refresh") { web.reload() }, LinearLayout.LayoutParams(100, 104))
+        tools.addView(tool("link") { bar.visibility = if (bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE }, LinearLayout.LayoutParams(100, 104))
+        val shape = tool("crop_landscape") { toggleShape(s) }
         s.shapeIcon = shape
-        chrome.addView(shape)
+        tools.addView(shape, LinearLayout.LayoutParams(100, 104))
+        tools.addView(tool("close") { closeScreen(s) }, LinearLayout.LayoutParams(100, 104))
+        val toolRow = FrameLayout(this)
+        toolRow.addView(tools, FrameLayout.LayoutParams(-2, 104, Gravity.CENTER))
+
+        val chrome = FrameLayout(this)
+        val gripArea = FrameLayout(this)
+        val pill = View(this).apply { background = GradientDrawable().apply { setColor(0xCCFFFFFF.toInt()); cornerRadius = 20f } }
+        gripArea.addView(pill, FrameLayout.LayoutParams(300, 26, Gravity.CENTER))
+        chrome.addView(gripArea, FrameLayout.LayoutParams(460, 110, Gravity.CENTER))
+        s.grip = pill
         // corner handle: drag right / up to make the window bigger, left / down to make it smaller
-        val resize = circleButton("open_in_full", 104) {}
+        val resize = iconView("open_in_full", 20f).apply { background = glass(45f, 0xCC151A22.toInt(), 0x30FFFFFF) }
         var rsx = 0f; var rsy = 0f
         resize.setOnTouchListener { v, e ->
             when (e.actionMasked) {
@@ -693,7 +704,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
             true
         }
-        chrome.addView(resize, LinearLayout.LayoutParams(104, 104).apply { leftMargin = 20 })
+        chrome.addView(resize, FrameLayout.LayoutParams(90, 90, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = 20 })
+        val under = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        under.addView(toolRow, LinearLayout.LayoutParams(-1, 104).apply { topMargin = 22 })
+        under.addView(chrome, LinearLayout.LayoutParams(-1, 0, 1f))
+        setApp(s, appFor(url))
 
         var lastX = 0f; var lastY = 0f
         gripArea.setOnTouchListener { _, e ->
@@ -714,7 +729,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
 
         col.addView(card, LinearLayout.LayoutParams(-1, s.h))
-        col.addView(chrome, LinearLayout.LayoutParams(-1, chromeH))
+        col.addView(under, LinearLayout.LayoutParams(-1, chromeH))
         col.clipChildren = false; panel.clipChildren = false     // let the shadow show around the window
         panel.addView(col, FrameLayout.LayoutParams(-1, -1))
         panel.onTouchStart = { select(s) }
@@ -759,8 +774,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             val on = x == s
             x.card.background = GradientDrawable().apply {
                 setColor(0xF0101317.toInt())
-                cornerRadius = 46f
-                setStroke(if (on) 5 else 2, if (on) 0xE6FFFFFF.toInt() else 0x40FFFFFF)
+                cornerRadius = 64f
+                setStroke(if (on) 4 else 2, if (on) 0xB3FFFFFF.toInt() else 0x30FFFFFF)
             }
             x.grip.alpha = if (on) 1f else 0.45f
         }
@@ -944,44 +959,121 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     /** Make a window look like an app (its icon and name on top) or like a browser (address bar). */
     private fun setApp(s: Screen, a: App?) {
         s.app = a
-        s.urlBox.visibility = if (a == null) View.VISIBLE else View.GONE
-        s.titleBox.visibility = if (a == null) View.GONE else View.VISIBLE
+        // an app fills its whole window (no address bar); its icon sits in the toolbar underneath
+        s.bar.visibility = if (a == null) View.VISIBLE else View.GONE
         s.titleBox.removeAllViews()
-        if (a == null) return
-        s.titleBox.addView(appIcon(a, 64, 18f), LinearLayout.LayoutParams(64, 64))
-        s.titleBox.addView(TextView(this).apply {
-            text = a.label; textSize = 16f; setTextColor(Color.WHITE); setPadding(18, 0, 0, 0)
-        })
+        if (a == null) s.titleBox.addView(iconView("language", 20f), LinearLayout.LayoutParams(64, 64))
+        else s.titleBox.addView(appIcon(a, 64, 32f), LinearLayout.LayoutParams(64, 64))
     }
 
     // ---------------- menus: apps and surroundings ----------------
 
-    private fun showApps() {
-        val cells = apps.sortedBy { if (it.icon != null) 0 else 1 }.map { a ->
-            val icon = appIcon(a, 160, 44f).apply { elevation = 6f }
-            cell(icon, 160, 160, a.label, { openApp(a, newScreen = false) }, { openApp(a, newScreen = true) })
-        }.toMutableList()
-        val browser = iconView("language", 30f).apply {
-            background = GradientDrawable(Orientation.TL_BR, intArrayOf(0xFF2563EB.toInt(), 0xFF1E3A8A.toInt())).apply { cornerRadius = 44f }
+    // ---------------- floating launcher (round icons in the air, like a headset) ----------------
+
+    private fun showApps() = showLauncher(0)
+    private fun showEnvs() = showLauncher(1)
+
+    /** Round icon with a small name under it. */
+    private fun bubble(content: View, label: String, size: Int, click: () -> Unit, longClick: (() -> Unit)? = null): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(12, 12, 12, 12)
+            setOnClickListener {
+                animate().scaleX(0.88f).scaleY(0.88f).setDuration(70).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(110).withEndAction { click() }.start() }.start()
+            }
+            if (longClick != null) setOnLongClickListener { longClick(); true }
         }
-        cells.add(cell(browser, 160, 160, "المتصفح", {
-            closeSheet(); val (y, p) = facing(); addScreen("https://www.google.com", y, p)?.let { setApp(it, null) }
-        }, null))
-        showSheet("التطبيقات", "اضغط مطوّل لفتح التطبيق في شاشة جديدة", 4, cells)
+        content.elevation = 10f
+        content.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        box.addView(content, LinearLayout.LayoutParams(size, size))
+        box.addView(TextView(this).apply {
+            text = label; textSize = 11.5f; setTextColor(0xE6FFFFFF.toInt()); gravity = Gravity.CENTER; maxLines = 1
+            setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
+            setPadding(0, 10, 0, 0)
+        }, LinearLayout.LayoutParams(size + 40, -2))
+        return box
     }
 
-    private fun showEnvs() {
-        val w = (root.width - 220) / 2
-        val cells = Env.items(this).map { item ->
-            val img = roundedImage()
-            Thread { val t = Env.thumb(this, item); runOnUiThread { img.setImageBitmap(t) } }.start()
-            pictureCard(img, w, item.label) { closeSheet(); setEnv(item) }
-        }.toMutableList()
-        cells.add(0, actionCard("public", "معرض الإنترنت", "+1000 صورة", w, 0xFF1F6FEB.toInt(), 0xFF7C3AED.toInt()) { showOnline(0) })
-        cells.add(1, actionCard("image", "من جوالي", "صورة 360", w, 0xFF0EA5A4.toInt(), 0xFF2563EB.toInt()) { closeSheet(); pickImage() })
-        cells.add(2, actionCard("view_in_ar", "الغرفة الحقيقية", "الكاميرا", w, 0xFF16A34A.toInt(), 0xFF0F766E.toInt()) { closeSheet(); if (!roomOn) toggleRoom() })
-        cells.add(3, actionCard("movie", "فيديو 360", "من جوالي", w, 0xFFDB2777.toInt(), 0xFF7C3AED.toInt()) { closeSheet(); pickVideo() })
-        showSheet("البيئات", "اختر المكان اللي تبي تكون فيه", 2, cells)
+    private fun oval(fill: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
+
+    private fun circleIcon(icon: String, c1: Int, c2: Int) = iconView(icon, 24f).apply {
+        background = GradientDrawable(Orientation.TL_BR, intArrayOf(c1, c2)).apply { shape = GradientDrawable.OVAL }
+    }
+
+    /** tab 0: apps · tab 1: surroundings. Icons float over the world; tap the empty space to close. */
+    private fun showLauncher(tab: Int) {
+        closeSheet()
+        val size = 150
+        val cells = mutableListOf<View>()
+        if (tab == 0) {
+            val (social, own) = apps.partition { it.icon == null }
+            for (a in social) {
+                val logo = ImageView(this).apply {
+                    background = oval(Color.WHITE); clipToOutline = true
+                    setPadding(34, 34, 34, 34); scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                loadIcon(a.domain) { logo.setImageBitmap(it) }
+                cells.add(bubble(logo, a.label, size, { closeSheet(); openApp(a, newScreen = false) }, { openApp(a, newScreen = true) }))
+            }
+            cells.add(bubble(circleIcon("language", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt()), "المتصفح", size, {
+                closeSheet(); val (y, p) = facing(); addScreen("https://www.google.com", y, p)?.let { setApp(it, null) }
+            }))
+            for (a in own) cells.add(bubble(circleIcon(a.icon!!, a.color, darker(a.color)), a.label, size, { closeSheet(); openApp(a, newScreen = false) }, { openApp(a, newScreen = true) }))
+        } else {
+            cells.add(bubble(circleIcon("view_in_ar", 0xFF16A34A.toInt(), 0xFF0F766E.toInt()), "الغرفة الحقيقية", size, { closeSheet(); if (!roomOn) toggleRoom() }))
+            cells.add(bubble(circleIcon("public", 0xFF1F6FEB.toInt(), 0xFF7C3AED.toInt()), "معرض الإنترنت", size, { showOnline(0) }))
+            cells.add(bubble(circleIcon("image", 0xFF0EA5A4.toInt(), 0xFF2563EB.toInt()), "صورة من جوالي", size, { closeSheet(); pickImage() }))
+            cells.add(bubble(circleIcon("movie", 0xFFDB2777.toInt(), 0xFF7C3AED.toInt()), "فيديو 360", size, { closeSheet(); pickVideo() }))
+            val current = prefs.getString("env_label", null)
+            for (item in Env.items(this)) {
+                val img = ImageView(this).apply {
+                    background = oval(0xFF2A3440.toInt()); clipToOutline = true
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    if (item.label == current && !roomOn) foreground = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(7, Color.WHITE) }
+                }
+                Thread { val b = Env.thumb(this, item); runOnUiThread { img.setImageBitmap(b) } }.start()
+                cells.add(bubble(img, item.label, size, { closeSheet(); setEnv(item) }))
+            }
+        }
+
+        val dim = FrameLayout(this).apply {
+            setBackgroundColor(0x55000000)
+            isClickable = true
+            setOnClickListener { closeSheet() }
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        // small glass switch on top: apps | surroundings | spaces
+        val tabs = LinearLayout(this).apply {
+            setPadding(10, 8, 10, 8)
+            background = glass(50f, 0xB3151A22.toInt(), 0x30FFFFFF)
+            isClickable = true
+        }
+        listOf("apps" to 0, "landscape" to 1, "dashboard" to 2).forEach { (ic, i) ->
+            tabs.addView(iconView(ic, 20f).apply {
+                if (i == tab) background = GradientDrawable().apply { cornerRadius = 40f; setColor(0x40FFFFFF) }
+                setOnClickListener { if (i == 2) showSpaces() else if (i != tab) showLauncher(i) }
+            }, LinearLayout.LayoutParams(110, 80))
+        }
+        col.addView(tabs, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = 30 })
+        val grid = GridLayout(this).apply { columnCount = 5; isClickable = true }
+        cells.forEachIndexed { i, v ->
+            grid.addView(v)
+            v.alpha = 0f; v.scaleX = 0.4f; v.scaleY = 0.4f; v.translationY = 40f
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setStartDelay(i * 22L).setDuration(260)
+                .setInterpolator(OvershootInterpolator(1.4f)).start()
+        }
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(grid) }
+        col.addView(scroll, LinearLayout.LayoutParams(-2, -2))
+        col.addView(TextView(this).apply {
+            text = if (tab == 0) "ضغطة طويلة = يتحل فشاشة جديدة" else "اختار المكان اللي بغيتي تكون فيه"
+            textSize = 12f; setTextColor(0x99FFFFFF.toInt()); setPadding(0, 24, 0, 0)
+        })
+        dim.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { setMargins(10, 140, 10, 300) })
+        dim.translationZ = 1000f
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1))
+        sheet = dim
+        dim.alpha = 0f; dim.animate().alpha(1f).setDuration(160).start()
     }
 
     private fun roundedImage() = ImageView(this).apply {

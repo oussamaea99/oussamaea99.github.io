@@ -15,7 +15,7 @@ import kotlin.random.Random
 
 /** Built-in 360° surroundings, painted in code as equirectangular pictures (2:1, horizon in the middle). */
 object Env {
-    val names = listOf("فضاء", "غروب", "سينما", "شاطئ")
+    val names = listOf("فضاء", "غروب", "سينما", "شاطئ", "ظلام")
     val count get() = names.size
 
     /** One surrounding: a real 360° photo packed in assets/env, or one of the painted ones. */
@@ -28,7 +28,7 @@ object Env {
             ctx.assets.open("env/list.txt").bufferedReader().readLines()
                 .mapNotNull { l -> l.split('|').takeIf { it.size == 3 }?.let { Item(it[2], "env/" + it[0], "env/" + it[1]) } }
         } catch (e: Exception) { emptyList() }
-        (photos + names.mapIndexed { i, n -> Item(n, painted = i) }).also { cached = it }
+        (listOf(Item("ظلام", painted = 4)) + photos + names.dropLast(1).mapIndexed { i, n -> Item(n, painted = i) }).also { cached = it }
     }
 
     fun load(ctx: Context, item: Item): Bitmap =
@@ -49,6 +49,7 @@ object Env {
             0 -> space(c, p)
             1 -> sunset(c, p)
             2 -> cinema(c, p)
+            4 -> c.drawColor(android.graphics.Color.BLACK)   // a completely dark room
             else -> beach(c, p)
         }
         return bmp
