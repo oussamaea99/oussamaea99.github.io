@@ -11,8 +11,8 @@ android {
         applicationId = "com.oussama.arbrowser"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
 
     // One fixed key so each new build installs over the previous one.

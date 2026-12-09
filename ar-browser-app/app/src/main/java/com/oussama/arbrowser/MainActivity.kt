@@ -38,7 +38,9 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -87,6 +89,20 @@ class MainActivity : Activity(), SensorEventListener {
         App("تويتش", "https://m.twitch.tv", "twitch.tv"),
         App("ويكيبيديا", "https://ar.m.wikipedia.org", "wikipedia.org"),
         App("خرائط", "https://www.google.com/maps", "maps.google.com")
+    )
+    // Online gallery: Poly Haven's free (CC0) 360° photos, fetched on the phone when asked for
+    private val phUA = "ARBrowserApp/0.4 (personal floating-screens app)"
+    private val pool = Executors.newFixedThreadPool(4)
+    private var phAssets: JSONObject? = null
+    private val themes = listOf(
+        "الأشهر" to emptySet(),
+        "بحر" to setOf("sea", "ocean", "beach", "coast", "harbour", "harbor", "boat", "pier", "lake", "water", "river"),
+        "صحراء" to setOf("desert", "sand", "dunes", "arid", "canyon"),
+        "ثلج" to setOf("snow", "winter", "ice", "frozen"),
+        "ليل" to setOf("night", "stars", "milky way", "moon"),
+        "مدن" to setOf("city", "street", "skyline", "rooftop"),
+        "غابات" to setOf("forest", "trees", "jungle"),
+        "داخلي" to setOf("indoor")
     )
     private val desktopUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -139,7 +155,10 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(root)
 
         val items = Env.items(this)
-        setEnv(items.find { it.label == prefs.getString("env_label", null) } ?: items.first(), announce = false)
+        val last = prefs.getString("env_label", null)
+        val saved = last?.removePrefix("ph:")?.let { File(filesDir, "ph_$it.jpg") }
+        if (last != null && last.startsWith("ph:") && saved!!.exists()) Thread { decodeScaled(saved)?.let { sky.setBitmap(it) } }.start()
+        else setEnv(items.find { it.label == last } ?: items.first(), announce = false)
         Toast.makeText(this, "لف بالجوال حتى تشوف حولك. اسحب الشريط فوق الشاشة لتحريكها، و🔒 للكتابة براحة", Toast.LENGTH_LONG).show()
     }
 
@@ -356,6 +375,8 @@ class MainActivity : Activity(), SensorEventListener {
         }.toMutableList()
         val mine = roundedImage().apply { setBackgroundColor(0xFF2A3440.toInt()) }
         cells.add(cell(mine, w, w / 2, "🖼 صورة 360 من جوالي", { closeSheet(); pickImage() }, null))
+        val online = roundedImage().apply { setBackgroundColor(0xFF1F5F8B.toInt()) }
+        cells.add(0, cell(online, w, w / 2, "🌐 معرض الإنترنت (+1000)", { showOnline(0) }, null))
         showSheet("البيئات", "اختر المكان اللي تبي تكون فيه", 2, cells)
     }
 
@@ -385,7 +406,98 @@ class MainActivity : Activity(), SensorEventListener {
         return box
     }
 
-    private fun showSheet(title: String, subtitle: String, columns: Int, cells: List<View>) {
+    /** Gallery of Poly Haven photos for one theme; the list is downloaded once per app run. */
+    private fun showOnline(theme: Int) {
+        val all = phAssets
+        if (all == null) {
+            Toast.makeText(this, "جاري تحميل المعرض…", Toast.LENGTH_SHORT).show()
+            pool.execute {
+                try {
+                    val json = JSONObject(String(httpGet("https://api.polyhaven.com/assets?t=hdris")))
+                    runOnUiThread { phAssets = json; showOnline(theme) }
+                } catch (e: Exception) {
+                    runOnUiThread { Toast.makeText(this, "ما قدرت أوصل للمعرض، تأكد من الإنترنت", Toast.LENGTH_LONG).show() }
+                }
+            }
+            return
+        }
+        val words = themes[theme].second
+        val hits = mutableListOf<Pair<Int, String>>()
+        for (id in all.keys()) {
+            val a = all.getJSONObject(id)
+            if (words.isNotEmpty()) {
+                val tags = mutableSetOf<String>()
+                a.optJSONArray("tags")?.let { t -> for (i in 0 until t.length()) tags.add(t.getString(i).lowercase()) }
+                a.optJSONArray("categories")?.let { t -> for (i in 0 until t.length()) tags.add(t.getString(i).lowercase()) }
+                if (tags.none { it in words }) continue
+            }
+            hits.add(a.optInt("download_count") to id)
+        }
+        hits.sortByDescending { it.first }
+        val w = (root.width - 220) / 2
+        val cells = hits.take(40).map { (_, id) ->
+            val img = roundedImage()
+            loadImage("https://cdn.polyhaven.com/asset_img/thumbs/$id.png?width=256&height=128", File(cacheDir, "pht_$id.png")) { img.setImageBitmap(it) }
+            cell(img, w, w / 2, all.getJSONObject(id).optString("name", id), { closeSheet(); usePhoto(id) }, null)
+        }
+        val tabs = LinearLayout(this)
+        themes.forEachIndexed { i, (name, _) ->
+            tabs.addView(controlButton(name) { showOnline(i) }.apply {
+                if (i == theme) (background as GradientDrawable).setColor(0xFFFF6A3D.toInt())
+            })
+        }
+        val tabScroll = HorizontalScrollView(this).apply { addView(tabs) }
+        showSheet("معرض الإنترنت", "صور 360 مجانية من Poly Haven. تنزل مرة وحدة وتنحفظ", 2, cells, tabScroll)
+    }
+
+    /** Download a Poly Haven photo (once), shrink it to fit the GPU and show it around you. */
+    private fun usePhoto(id: String) {
+        val file = File(filesDir, "ph_$id.jpg")
+        if (!file.exists()) Toast.makeText(this, "جاري تحميل الصورة… (ممكن تاخذ دقيقة)", Toast.LENGTH_LONG).show()
+        pool.execute {
+            try {
+                if (!file.exists()) {
+                    val files = JSONObject(String(httpGet("https://api.polyhaven.com/files/$id")))
+                    val url = files.getJSONObject("tonemapped").getString("url")
+                    val part = File(filesDir, "ph_$id.part")
+                    part.writeBytes(httpGet(url))
+                    part.renameTo(file)
+                }
+                val bmp = decodeScaled(file) ?: throw IllegalStateException("bad image")
+                sky.setBitmap(bmp)
+                prefs.edit().putString("env_label", "ph:$id").apply()
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "فشل تحميل الصورة، جرّب مرة ثانية", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun httpGet(url: String): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 60000
+        c.setRequestProperty("User-Agent", phUA)
+        return c.inputStream.use { it.readBytes() }
+    }
+
+    private fun decodeScaled(f: File): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        var sample = 1
+        while (o.outWidth / sample > 4096) sample *= 2
+        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    /** Any image from the web, kept in [cache] after the first download. */
+    private fun loadImage(url: String, cache: File, done: (Bitmap) -> Unit) {
+        pool.execute {
+            try {
+                val bytes = if (cache.exists()) cache.readBytes() else httpGet(url).also { cache.writeBytes(it) }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { b -> runOnUiThread { done(b) } }
+            } catch (e: Exception) { /* no picture: the name is enough */ }
+        }
+    }
+
+    private fun showSheet(title: String, subtitle: String, columns: Int, cells: List<View>, extra: View? = null) {
         closeSheet()
         val dim = FrameLayout(this).apply {
             setBackgroundColor(0xB3000000.toInt())
@@ -407,6 +519,7 @@ class MainActivity : Activity(), SensorEventListener {
         card.addView(TextView(this).apply {
             text = subtitle; textSize = 13f; setTextColor(0xFF9AA5B1.toInt()); setPadding(0, 0, 0, 16)
         })
+        extra?.let { card.addView(it) }
         val grid = GridLayout(this).apply { columnCount = columns }
         cells.forEach { grid.addView(it) }
         val scroll = ScrollView(this)
