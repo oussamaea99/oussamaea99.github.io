@@ -7,7 +7,12 @@ const $ = id => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 const show = id => document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === id));
 
-let fs, auth, db, uid, rid, key, roomRef, room = {}, msgs = [], lastNotified = Date.now();
+let fs, auth, db, uid, rid, key, roomRef, room = {}, msgs = [];
+// Phones' clocks can be wrong (an hour off is common). Every shared time uses the server's clock:
+// we measure how far this phone is off and correct for it, so messages from both phones line up.
+let clockOff = +localStorage.clockOff || 0;
+const srvNow = () => Date.now() + clockOff;
+let lastNotified = srvNow();
 
 // Updates arrive by themselves: the app checks for a new version whenever it comes back on screen
 // (and every minute). On the calculator it switches at once; inside the chat it waits until you
@@ -82,7 +87,7 @@ async function enter(code, create) {
     if (!create) return false;
     // a wrong digit + holding "=" would quietly open a brand-new empty chat: ask first
     if (!confirm('ما كاين حتى شات بهاد الرقم.\nواش بغيتي تخلق شات جديد خاوي؟\n\n(إلا كنتي باغي تدخل للشات ديالكم، راه غلطتي فشي رقم)')) return false;
-    await F.setDoc(ref, { members: [uid], names: { [uid]: name }, created: Date.now() });
+    await F.setDoc(ref, { members: [uid], names: { [uid]: name }, created: srvNow() });
   } else {
     const d = snap.data();
     if (!d.members.includes(uid)) {
@@ -92,10 +97,30 @@ async function enter(code, create) {
   }
   rid = r; roomRef = ref; key = await makeKey(code, rid);
   show('chat');
+  await syncClock();
   listen();
   subscribePush();
   if (!name) setTimeout(() => $('menuBtn').click(), 600);
   return true;
+}
+
+async function syncClock() {
+  try {
+    const ref = fs.doc(roomRef, 'clock', uid), t0 = Date.now();
+    await fs.setDoc(ref, { s: fs.serverTimestamp() });
+    const t1 = Date.now(), snap = await fs.getDocFromServer(ref);
+    const s = snap.data()?.s?.toMillis?.();
+    if (s) { clockOff = Math.round(s - (t0 + t1) / 2); localStorage.clockOff = clockOff; lastNotified = srvNow(); }
+  } catch (e) { /* offline: keep the last known correction */ }
+}
+// Messages this phone sent before the correction existed carry its wrong clock: move them once.
+let fixedOld = false;
+function fixOldTimes(docs) {
+  if (fixedOld || Math.abs(clockOff) < 120000) return;
+  fixedOld = true;
+  const since = srvNow() - 30 * 86400000;
+  for (const d of docs) if (d.from === uid && !d.tf && d.t > since)
+    fs.updateDoc(fs.doc(roomRef, 'msgs', d.id), { t: d.t + clockOff, tf: true }).catch(() => {});
 }
 
 // ---------------- calculator ----------------
@@ -171,6 +196,7 @@ function listen() {
     if (s.empty && s.metadata?.fromCache) return;
     const my = ++seq;
     const docs = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (!s.metadata?.fromCache) fixOldTimes(docs);
     await Promise.all(docs.filter(d => !plain.has(d.id)).map(async d => plain.set(d.id, await unseal(d.box))));
     if (my !== seq) return;
     const out = docs.map(d => ({ id: d.id, from: d.from, t: d.t, react: d.react || {}, ...plain.get(d.id) }));
@@ -195,9 +221,9 @@ const otherName = () => room.names?.[other()] || 'حبيبي';
 function header() {
   $('otherName').textContent = other() ? otherName() : 'كنتسناو الطرف الآخر…';
   const o = other(), seen = room.seen?.[o] || 0, typing = room.typing?.[o] || 0;
-  $('typing').classList.toggle('on', Date.now() - typing < 6000);
-  $('status').textContent = !o ? 'صيفط ليها الرابط والرمز' : Date.now() - typing < 6000 ? 'كتكتب…'
-    : Date.now() - seen < 70000 ? 'متصل(ة) دابا' : seen ? 'آخر ظهور ' + when(seen) : '';
+  $('typing').classList.toggle('on', srvNow() - typing < 6000);
+  $('status').textContent = !o ? 'صيفط ليها الرابط والرمز' : srvNow() - typing < 6000 ? 'كتكتب…'
+    : srvNow() - seen < 70000 ? 'متصل(ة) دابا' : seen ? 'آخر ظهور ' + when(seen) : '';
   const start = room.start;
   if (start) {
     const days = Math.floor((Date.now() - new Date(start).getTime()) / 86400000);
@@ -215,7 +241,7 @@ function when(t) {
   return d.toLocaleDateString('ar-MA', { day: 'numeric', month: 'long' }) + ' ' + hm;
 }
 
-function ping() { if (!document.hidden && roomRef) fs.updateDoc(roomRef, { ['seen.' + uid]: Date.now(), ['away.' + uid]: false }).catch(() => {}); }
+function ping() { if (!document.hidden && roomRef) fs.updateDoc(roomRef, { ['seen.' + uid]: srvNow(), ['away.' + uid]: false }).catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { ping(); markRead(); }
   else if (roomRef) fs.updateDoc(roomRef, { ['away.' + uid]: true }).catch(() => {});
@@ -485,9 +511,9 @@ const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(
 
 // ---------------- sending ----------------
 async function send(obj) {
-  const t = Date.now();
+  const t = srvNow();
   if (replyTo) { obj.reply = replyTo; setReply(null); }
-  try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, box: await seal(obj) }); }
+  try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, tf: true, box: await seal(obj) }); }
   catch (e) { return alert('ما تصيفطاتش: ' + (e.code || e.message)); }
   pushOther();
 }
@@ -502,7 +528,7 @@ async function subscribePush() {
     const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({
       userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
     });
-    await fs.setDoc(fs.doc(roomRef, 'push', uid), { endpoint: sub.endpoint, t: Date.now() });
+    await fs.setDoc(fs.doc(roomRef, 'push', uid), { endpoint: sub.endpoint, t: srvNow() });
     return true;
   } catch (e) { console.warn('push', e); return false; }
 }
@@ -511,7 +537,7 @@ async function pushOther() {
   const o = other();
   if (!PUSH_URL || !o) return;
   // she has the chat open right now: no need to buzz her phone
-  if (room.away?.[o] === false && Date.now() - (room.seen?.[o] || 0) < 70000) return;
+  if (room.away?.[o] === false && srvNow() - (room.seen?.[o] || 0) < 70000) return;
   if (Date.now() - pushTimer < 3000) return;  // one buzz for a burst of messages
   pushTimer = Date.now();
   try {
@@ -531,8 +557,8 @@ msg.addEventListener('input', () => {
 });
 let lastTyping = 0;
 function typingPing() {
-  if (Date.now() - lastTyping < 3000) return;
-  lastTyping = Date.now();
+  if (srvNow() - lastTyping < 3000) return;
+  lastTyping = srvNow();
   fs.updateDoc(roomRef, { ['typing.' + uid]: lastTyping }).catch(() => {});
 }
 $('sendBtn').onclick = () => {
@@ -627,7 +653,7 @@ $('stkIn').onchange = async () => {
   c.getContext('2d').drawImage(bmp, (bmp.width - n) / 2, (bmp.height - n) / 2, n, n, 0, 0, 320, 320);
   let data = c.toDataURL('image/webp', 0.8);
   if (!data.startsWith('data:image/webp')) data = c.toDataURL('image/jpeg', 0.8);
-  try { await fs.addDoc(fs.collection(roomRef, 'stickers'), { t: Date.now(), box: await seal({ data }) }); }
+  try { await fs.addDoc(fs.collection(roomRef, 'stickers'), { t: srvNow(), box: await seal({ data }) }); }
   catch (e) { alert('ما تزادش: ' + (e.code || e.message)); }
 };
 
@@ -753,7 +779,7 @@ $('avatarIn').onchange = async () => {
   if (!bmp) return alert('ما قدرتش نفتح الصورة');
   const n = Math.min(bmp.width, bmp.height), c = document.createElement('canvas'); c.width = c.height = 512;
   c.getContext('2d').drawImage(bmp, (bmp.width - n) / 2, (bmp.height - n) / 2, n, n, 0, 0, 512, 512);
-  try { await fs.setDoc(fs.doc(roomRef, 'meta', 'avatar'), { t: Date.now(), box: await seal({ data: c.toDataURL('image/jpeg', 0.82) }) }); $('sheet').classList.remove('on'); }
+  try { await fs.setDoc(fs.doc(roomRef, 'meta', 'avatar'), { t: srvNow(), box: await seal({ data: c.toDataURL('image/jpeg', 0.82) }) }); $('sheet').classList.remove('on'); }
   catch (e) { alert('ما تبدّلاتش: ' + (e.code || e.message)); }
 };
 $('notifBtn').onclick = async () => {
