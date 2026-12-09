@@ -121,3 +121,5 @@ main{padding-left:16px;padding-right:16px;background-image:url("data:image/svg+x
 .m.them:not(.cont)::before{left:-8px;border-left:9px solid transparent;color:#fff}
 .m.me:not(.cont):not(.sticker):not(.heart){border-top-right-radius:0}
 .m.them:not(.cont):not(.sticker):not(.heart){border-top-left-radius:0}
+.avatar{overflow:hidden;flex-shrink:0;border:2px solid rgba(255,255,255,.7)}
+.avatar img{width:100%;height:100%;object-fit:cover}

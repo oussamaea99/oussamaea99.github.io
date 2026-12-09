@@ -136,6 +136,13 @@ function listen() {
   const F = fs;
   unsubRoom?.(); unsubMsgs?.();
   unsubRoom = F.onSnapshot(roomRef, s => { room = s.data() || {}; header(); renderTicks(); });
+  // shared profile picture, encrypted like everything else
+  F.onSnapshot(F.doc(roomRef, 'meta', 'avatar'), async s => {
+    const v = s.exists() ? await unseal(s.data().box) : null, a = $('avatar');
+    a.textContent = '';
+    if (v?.data) { const i = new Image(); i.src = v.data; a.appendChild(i); a.onclick = () => { $('viewImg').src = v.data; $('viewer').classList.add('on'); }; }
+    else { a.textContent = '💗'; a.onclick = null; }
+  });
   const q = F.query(F.collection(roomRef, 'msgs'), F.orderBy('t'), F.limitToLast(400));
   // A message's encrypted box never changes, so each one is decrypted once and remembered; only new
   // ones are decrypted, all at the same time. A newer update always wins over a slower older one.
@@ -537,6 +544,17 @@ $('saveSet').onclick = async () => {
   if (start) up.start = start;
   await fs.updateDoc(roomRef, up).catch(() => {});
   $('sheet').classList.remove('on');
+};
+$('avatarBtn').onclick = () => $('avatarIn').click();
+$('avatarIn').onchange = async () => {
+  const f = $('avatarIn').files[0]; $('avatarIn').value = '';
+  if (!f) return;
+  const bmp = await createImageBitmap(f).catch(() => null);
+  if (!bmp) return alert('ما قدرتش نفتح الصورة');
+  const n = Math.min(bmp.width, bmp.height), c = document.createElement('canvas'); c.width = c.height = 512;
+  c.getContext('2d').drawImage(bmp, (bmp.width - n) / 2, (bmp.height - n) / 2, n, n, 0, 0, 512, 512);
+  try { await fs.setDoc(fs.doc(roomRef, 'meta', 'avatar'), { t: Date.now(), box: await seal({ data: c.toDataURL('image/jpeg', 0.82) }) }); $('sheet').classList.remove('on'); }
+  catch (e) { alert('ما تبدّلاتش: ' + (e.code || e.message)); }
 };
 $('notifBtn').onclick = async () => {
   if (!('Notification' in window)) return alert('فآيفون: زيد التطبيق للشاشة الرئيسية أولاً (مشاركة ← إضافة إلى الشاشة الرئيسية)، ومن بعد حلّو من تمّ');
