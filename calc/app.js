@@ -137,12 +137,15 @@ function listen() {
   unsubRoom?.(); unsubMsgs?.();
   unsubRoom = F.onSnapshot(roomRef, s => { room = s.data() || {}; header(); renderTicks(); });
   const q = F.query(F.collection(roomRef, 'msgs'), F.orderBy('t'), F.limitToLast(400));
+  // A message's encrypted box never changes, so each one is decrypted once and remembered; only new
+  // ones are decrypted, all at the same time. A newer update always wins over a slower older one.
+  let seq = 0;
   unsubMsgs = F.onSnapshot(q, async s => {
-    const out = [];
-    for (const d of s.docs) {
-      const m = d.data();
-      out.push({ id: d.id, from: m.from, t: m.t, react: m.react || {}, ...(await unseal(m.box)) });
-    }
+    const my = ++seq;
+    const docs = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    await Promise.all(docs.filter(d => !plain.has(d.id)).map(async d => plain.set(d.id, await unseal(d.box))));
+    if (my !== seq) return;
+    const out = docs.map(d => ({ id: d.id, from: d.from, t: d.t, react: d.react || {}, ...plain.get(d.id) }));
     const fresh = out.filter(m => m.from !== uid && m.t > lastNotified);
     msgs = out;
     render();
@@ -153,8 +156,10 @@ function listen() {
     }
     markRead();
   });
-  setInterval(ping, 30000); ping();
+  clearInterval(pingTimer); pingTimer = setInterval(ping, 30000); ping();
 }
+const plain = new Map();
+let pingTimer;
 
 const other = () => (room.members || []).find(m => m !== uid);
 const otherName = () => room.names?.[other()] || 'حبيبي';
@@ -200,10 +205,12 @@ function markRead() {
 }
 
 // ---------------- showing messages ----------------
+let bubbles = new Map();
 function render() {
   const list = $('list');
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
-  list.innerHTML = '';
+  // reuse bubbles that did not change, so photos and voice notes are not rebuilt every time
+  const frag = document.createDocumentFragment(), keep = new Map();
   let lastDay = '';
   for (const m of msgs) {
     const day = new Date(m.t).toDateString();
@@ -211,10 +218,16 @@ function render() {
       lastDay = day;
       const d = document.createElement('div'); d.className = 'day';
       d.textContent = when(m.t).replace(/ \S+$/, '');
-      list.appendChild(d);
+      frag.appendChild(d);
     }
-    list.appendChild(bubble(m));
+    const sig = m.id + JSON.stringify(m.react);
+    let el = bubbles.get(sig);
+    if (!el) el = bubble(m);
+    keep.set(sig, el);
+    frag.appendChild(el);
   }
+  bubbles = keep;
+  list.replaceChildren(frag);
   renderTicks();
   if (atBottom || msgs.length && msgs[msgs.length - 1].from === uid) list.scrollTop = list.scrollHeight;
 }
