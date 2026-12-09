@@ -77,3 +77,34 @@ footer textarea{flex:1;resize:none;border:0;border-radius:22px;padding:11px 16px
 @keyframes pop{from{transform:scale(.85);opacity:0}}
 @keyframes up{from{transform:translateY(100%)}}
 @keyframes blink{50%{opacity:.3}}
+
+/* stickers */
+.stk{display:none;flex-direction:column;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);border-top:1px solid #ffd1e1;height:42vh;max-height:330px}
+.stk.on{display:flex}
+.stk-tabs{display:flex;gap:6px;padding:8px 10px;overflow-x:auto}
+.stk-tabs button{padding:6px 14px;border-radius:16px;font-size:18px;background:#fff0f5;white-space:nowrap}
+.stk-tabs button.on{background:linear-gradient(135deg,var(--pink),var(--pink2));color:#fff}
+.stk-grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:4px 10px 10px;align-content:start}
+.stk-grid>button{height:98px;border-radius:18px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.stk-grid>button:active{background:#ffe1ec;transform:scale(.92)}
+.stk-grid .add{border:2px dashed #ffb3cd;color:var(--pink);font-size:13px;flex-direction:column;gap:2px}
+.stk-grid .add b{font-size:30px;line-height:1}
+.stk-grid .hint{grid-column:1/-1;font-size:12.5px;color:var(--soft);text-align:center;padding:4px}
+.st{display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none}
+.st .e{font-size:44px;line-height:1.1;filter:drop-shadow(0 3px 4px rgba(160,40,90,.25))}
+.st .l{font-size:11px;font-weight:800;color:var(--pink);background:#fff;padding:1px 7px;border-radius:9px;box-shadow:0 1px 4px rgba(160,40,90,.2);white-space:nowrap}
+.st-img{width:100%;height:100%;object-fit:cover;border-radius:16px;border:3px solid #fff;box-shadow:0 2px 8px rgba(160,40,90,.2)}
+.m.sticker{background:none!important;box-shadow:none!important;padding:0 2px;color:var(--text)}
+.m.sticker .st .e{font-size:96px}
+.m.sticker .st .l{font-size:17px;padding:2px 12px;border-radius:12px}
+.m.sticker .st-img{width:150px;height:150px;border-radius:24px;border-width:5px}
+.m.sticker .meta{color:var(--soft)}
+.a-beat{animation:beat 1.3s infinite}
+.a-wob{animation:wob 1.6s ease-in-out infinite}
+.a-shake{animation:shake .9s ease-in-out infinite}
+.a-float{animation:float 2.2s ease-in-out infinite}
+.a-spin{animation:spin 3s linear infinite}
+@keyframes wob{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
+@keyframes shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-5px) rotate(-5deg)}40%,80%{transform:translateX(5px) rotate(5deg)}}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@keyframes spin{to{transform:rotate(360deg)}}

@@ -221,7 +221,7 @@ function render() {
 
 function bubble(m) {
   const el = document.createElement('div');
-  el.className = 'm ' + (m.from === uid ? 'me' : 'them') + (m.kind === 'heart' ? ' heart' : '');
+  el.className = 'm ' + (m.from === uid ? 'me' : 'them') + (m.kind === 'heart' ? ' heart' : m.kind === 'sticker' ? ' sticker' : '');
   el.dataset.id = m.id; el.dataset.t = m.t;
   if (m.kind === 'img') {
     const img = new Image(); img.src = m.data; img.onclick = () => { $('viewImg').src = m.data; $('viewer').classList.add('on'); };
@@ -229,6 +229,9 @@ function bubble(m) {
     el.appendChild(img);
   } else if (m.kind === 'voice') {
     el.appendChild(voice(m.data, m.dur));
+  } else if (m.kind === 'sticker') {
+    el.appendChild(stickerArt(m));
+    if (m.data) setTimeout(() => { const l = $('list'); if (l.scrollHeight - l.scrollTop - l.clientHeight < 400) l.scrollTop = l.scrollHeight; }, 50);
   } else if (m.kind === 'heart') {
     el.textContent = '💗';
   } else el.appendChild(document.createTextNode(m.text || ''));
@@ -339,6 +342,90 @@ $('sendBtn').onclick = () => {
 msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('sendBtn').click(); } });
 
 $('missBtn').onclick = () => { hearts(); send({ kind: 'heart' }); };
+
+// ---------------- stickers ----------------
+// Built-in ones are big animated emoji with a word; "ديالنا" are your own, made from photos and
+// shared between both phones (encrypted like the messages).
+const STICKERS = {
+  love: [['💗', 'توحشتك', 'beat'], ['🥰', 'كنبغيك', 'wob'], ['😘', 'بوسة', 'beat'], ['🤗', 'عناق', 'wob'], ['💞', 'حياتي', 'spin'],
+    ['🫶', 'قلبي', 'beat'], ['😍', 'عجبني', 'wob'], ['💋', 'مواه', 'beat'], ['🌹', 'وردة ليك', 'float'], ['💍', 'ديالي', 'float'],
+    ['🥺', 'سمح ليا', 'wob'], ['❤️‍🔥', 'كنموت عليك', 'beat'], ['🧸', 'دبدوب', 'wob'], ['💌', 'رسالة حب', 'float'], ['🫂', 'حضن', 'beat'], ['💘', 'صابني', 'shake']],
+  fun: [['😂', 'هههههه', 'shake'], ['🤣', 'موتّيني', 'shake'], ['😜', 'ههه', 'wob'], ['🙈', 'حشمت', 'wob'], ['😤', 'مقلّق', 'shake'],
+    ['🙄', 'ياك', 'wob'], ['😴', 'نعسان', 'float'], ['🤔', 'همم', 'wob'], ['😎', 'واعر', 'float'], ['🥳', 'مبروك', 'spin'],
+    ['😱', 'واش بصح', 'shake'], ['🤭', 'هيهي', 'wob'], ['😒', 'مالك', 'wob'], ['🤤', 'ممم', 'float'], ['🤯', 'طار ليا', 'shake'], ['👀', 'شفتك', 'wob']],
+  day: [['☀️', 'صباح الخير', 'spin'], ['🌙', 'ليلة سعيدة', 'float'], ['☕', 'قهوة؟', 'float'], ['🍕', 'جيعان', 'wob'], ['📞', 'عيّط ليا', 'shake'],
+    ['🚗', 'جاي', 'float'], ['🏠', 'وصلت', 'beat'], ['📚', 'كنقرا', 'wob'], ['💼', 'فالخدمة', 'wob'], ['🙏', 'الله يحفظك', 'beat'],
+    ['👍', 'واخا', 'beat'], ['✋', 'تسنى', 'shake'], ['🌧️', 'الشتا', 'float'], ['🎁', 'مفاجأة', 'beat'], ['🍰', 'حلوة', 'float'], ['💤', 'غادي ننعس', 'float']]
+};
+let stkTab = 'love', ours = [], unsubStk;
+function stickerArt(s) {
+  if (s.data) { const i = new Image(); i.className = 'st-img'; i.src = s.data; i.alt = ''; return i; }
+  const d = document.createElement('div'); d.className = 'st';
+  const e = document.createElement('div'); e.className = 'e a-' + (s.a || 'beat'); e.textContent = s.e || '💗';
+  const l = document.createElement('div'); l.className = 'l'; l.textContent = s.l || '';
+  d.append(e); if (s.l) d.append(l);
+  return d;
+}
+function drawStickers() {
+  const g = $('stkGrid'); g.innerHTML = '';
+  document.querySelectorAll('.stk-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === stkTab));
+  if (stkTab === 'ours') {
+    const add = document.createElement('button'); add.className = 'add'; add.innerHTML = '<b>+</b>من صورة';
+    add.onclick = () => $('stkIn').click(); g.appendChild(add);
+    for (const s of ours) {
+      const b = document.createElement('button'); b.appendChild(stickerArt(s));
+      b.onclick = () => send({ kind: 'sticker', data: s.data });
+      holdToDelete(b, s);
+      g.appendChild(b);
+    }
+    const h = document.createElement('div'); h.className = 'hint';
+    h.textContent = ours.length ? 'كيبانو عندكم بجوج. خلي صبعك على شي واحد باش تمسحو' : 'دير ستيكر من أي صورة، ويبان عندكم بجوج';
+    g.appendChild(h);
+    return;
+  }
+  for (const [e, l, a] of STICKERS[stkTab]) {
+    const b = document.createElement('button'); b.appendChild(stickerArt({ e, l, a }));
+    b.onclick = () => send({ kind: 'sticker', e, l, a });
+    g.appendChild(b);
+  }
+}
+function holdToDelete(b, s) {
+  let t, held = false;
+  b.addEventListener('pointerdown', () => { held = false; t = setTimeout(() => { held = true; if (confirm('نمسح هاد الستيكر؟')) fs.deleteDoc(fs.doc(roomRef, 'stickers', s.id)).catch(() => {}); }, 700); });
+  b.addEventListener('pointerup', e => { clearTimeout(t); if (held) e.stopImmediatePropagation(); }, true);
+  b.addEventListener('pointerleave', () => clearTimeout(t));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  const click = b.onclick; b.onclick = e => { if (!held) click(e); };
+}
+function listenStickers() {
+  if (unsubStk) return;
+  const F = fs;
+  unsubStk = F.onSnapshot(F.query(F.collection(roomRef, 'stickers'), F.orderBy('t', 'desc')), async snap => {
+    const out = [];
+    for (const d of snap.docs) { const v = await unseal(d.data().box); if (v.data) out.push({ id: d.id, data: v.data }); }
+    ours = out;
+    if (stkTab === 'ours' && $('stk').classList.contains('on')) drawStickers();
+  });
+}
+$('stkBtn').onclick = () => {
+  const on = $('stk').classList.toggle('on');
+  if (on) { msg.blur(); drawStickers(); try { listenStickers(); } catch (e) {} const l = $('list'); l.scrollTop = l.scrollHeight; }
+};
+document.querySelectorAll('.stk-tabs button').forEach(b => b.onclick = () => { stkTab = b.dataset.tab; drawStickers(); });
+$('msg').addEventListener('focus', () => $('stk').classList.remove('on'));
+// a photo becomes a square sticker (centre crop, small and light)
+$('stkIn').onchange = async () => {
+  const f = $('stkIn').files[0]; $('stkIn').value = '';
+  if (!f) return;
+  const bmp = await createImageBitmap(f).catch(() => null);
+  if (!bmp) return alert('ما قدرتش نفتح الصورة');
+  const n = Math.min(bmp.width, bmp.height), c = document.createElement('canvas'); c.width = c.height = 320;
+  c.getContext('2d').drawImage(bmp, (bmp.width - n) / 2, (bmp.height - n) / 2, n, n, 0, 0, 320, 320);
+  let data = c.toDataURL('image/webp', 0.8);
+  if (!data.startsWith('data:image/webp')) data = c.toDataURL('image/jpeg', 0.8);
+  try { await fs.addDoc(fs.collection(roomRef, 'stickers'), { t: Date.now(), box: await seal({ data }) }); }
+  catch (e) { alert('ما تزادش: ' + (e.code || e.message)); }
+};
 
 // photos: shrunk on the phone so they stay light
 $('photoBtn').onclick = () => $('photoIn').click();

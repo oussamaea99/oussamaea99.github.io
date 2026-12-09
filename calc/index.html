@@ -45,11 +45,17 @@
   <main id="list"></main>
   <div id="typing" class="typing"><span></span><span></span><span></span></div>
   <footer>
+    <button id="stkBtn" class="icon" title="ستيكرز">😊</button>
     <button id="photoBtn" class="icon">📷</button>
     <input id="photoIn" type="file" accept="image/*" hidden>
     <textarea id="msg" rows="1" placeholder="كتب رسالة…"></textarea>
     <button id="sendBtn" class="send">🎙</button>
   </footer>
+  <div id="stk" class="stk">
+    <div class="stk-tabs"><button data-tab="love" class="on">💕</button><button data-tab="fun">😂</button><button data-tab="day">☀️</button><button data-tab="ours">⭐ ديالنا</button></div>
+    <div id="stkGrid" class="stk-grid"></div>
+    <input id="stkIn" type="file" accept="image/*" hidden>
+  </div>
   <div id="rec" class="rec"><span class="dot"></span><span id="recTime">0:00</span><button id="recCancel">إلغاء</button><button id="recSend" class="main">إرسال</button></div>
 </section>
 
