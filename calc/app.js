@@ -36,8 +36,12 @@ async function unseal(box) {
 }
 
 // ---------------- start ----------------
+// The app opens as a plain calculator. Typing the shared code (8+ digits) and "=" opens the chat;
+// holding "=" on a new code creates the room. Nothing about the code is kept on the phone.
+localStorage.removeItem('code');
+let ready;
 async function boot() {
-  if (!FIREBASE_CONFIG) { show('setup'); return; }
+  if (!FIREBASE_CONFIG) return;
   const [{ initializeApp }, A, F] = await Promise.all([
     import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')
   ]);
@@ -45,47 +49,86 @@ async function boot() {
   const app = initializeApp(FIREBASE_CONFIG);
   auth = A.getAuth(app);
   try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() }); } catch (e) { db = F.getFirestore(app); }
-  A.onAuthStateChanged(auth, async u => {
-    if (!u) { await A.signInAnonymously(auth).catch(e => err('ما قدرتش نتصل: ' + e.code)); return; }
-    uid = u.uid;
-    const code = localStorage.code, name = localStorage.name;
-    if (code && name) enter(code, name).catch(() => show('join')); else show('join');
-  });
+  await new Promise(res => A.onAuthStateChanged(auth, u => {
+    if (!u) { A.signInAnonymously(auth).catch(() => {}); return; }
+    uid = u.uid; res();
+  }));
 }
 
-function err(t) { $('joinErr').textContent = t; }
-
-$('joinBtn').onclick = async () => {
-  const name = $('myName').value.trim(), code = $('code').value.trim();
-  if (!name) return err('كتب سميتك');
-  if (code.length < 6) return err('الرمز خاصو يكون 6 حروف على الأقل');
-  if (!uid) return err('مازال كنتصل… عاود من بعد ثانية');
-  $('joinBtn').disabled = true; err('');
-  try { await enter(code, name, true); }
-  catch (e) { err(e.message || 'وقع مشكل'); }
-  $('joinBtn').disabled = false;
-};
-
-async function enter(code, name, fresh = false) {
-  const F = fs;
-  rid = await sha('room:' + code);
-  key = await makeKey(code, rid);
-  roomRef = F.doc(db, 'rooms', rid);
-  const snap = await F.getDoc(roomRef);
+async function enter(code, create) {
+  await ready;
+  if (!uid) return false;
+  const F = fs, r = await sha('room:' + code), ref = F.doc(db, 'rooms', r);
+  let snap;
+  try { snap = await F.getDoc(ref); } catch (e) { return false; }
+  const name = localStorage.name || '';
   if (!snap.exists()) {
-    await F.setDoc(roomRef, { members: [uid], names: { [uid]: name }, created: Date.now() });
+    if (!create) return false;
+    await F.setDoc(ref, { members: [uid], names: { [uid]: name }, created: Date.now() });
   } else {
     const d = snap.data();
     if (!d.members.includes(uid)) {
-      if (d.members.length >= 2) throw new Error('هاد المكان فيه جوج ديجا 💔 إلا بدّلتي الجوال، خاص الآخر يحيّد الجهاز القديم من الإعدادات');
-      await F.updateDoc(roomRef, { members: [...d.members, uid], ['names.' + uid]: name });
-    } else if (fresh || d.names?.[uid] !== name) await F.updateDoc(roomRef, { ['names.' + uid]: name });
+      if (d.members.length >= 2) return false;
+      await F.updateDoc(ref, { members: [...d.members, uid], ['names.' + uid]: name });
+    }
   }
-  localStorage.code = code; localStorage.name = name;
+  rid = r; roomRef = ref; key = await makeKey(code, rid);
   show('chat');
   listen();
   subscribePush();
+  if (!name) setTimeout(() => $('menuBtn').click(), 600);
+  return true;
 }
+
+// ---------------- calculator ----------------
+let expr = '', justDone = false;
+const sym = { '/': '÷', '*': '×', '-': '−' };
+function calcShow(out) {
+  $('cExpr').textContent = expr.replace(/[\/*-]/g, c => sym[c]);
+  $('cOut').textContent = out ?? (expr.match(/[\d.]+%?$/)?.[0] || (expr ? '' : '0')) ?? '0';
+}
+function evaluate(e) {
+  if (!/^[\d+\-*/.%]+$/.test(e)) return 'خطأ';
+  try {
+    const v = Function('"use strict";return (' + e.replace(/(\d+(?:\.\d+)?)%/g, '($1/100)') + ')')();
+    return Number.isFinite(v) ? String(+v.toPrecision(12)) : 'خطأ';
+  } catch { return 'خطأ'; }
+}
+async function equals(create) {
+  const e = expr;
+  if (/^\d{8,}$/.test(e) && await enter(e, create).catch(() => false)) { expr = ''; calcShow('0'); return; }
+  const v = evaluate(e || '0');
+  expr = v === 'خطأ' ? '' : v; justDone = true;
+  $('cExpr').textContent = e.replace(/[\/*-]/g, c => sym[c]) + ' =';
+  $('cOut').textContent = v;
+}
+function press(k) {
+  if (k === 'C') { expr = ''; return calcShow(); }
+  if (k === 'back') { expr = expr.slice(0, -1); return calcShow(); }
+  if (k === '=') return equals(false);
+  if (justDone && /[\d.]/.test(k)) expr = '';
+  justDone = false;
+  if (/[+\-*/%]/.test(k) && /[+\-*/.]$/.test(expr)) expr = expr.slice(0, -1);
+  if (/[+\-*/]/.test(k) && !expr) return;
+  if (expr.length < 40) expr += k;
+  calcShow();
+}
+let holdT, held;
+document.querySelectorAll('.c-keys button').forEach(b => {
+  const k = b.dataset.k;
+  if (k !== '=') { b.onclick = () => press(k); return; }
+  b.addEventListener('pointerdown', () => { held = false; holdT = setTimeout(() => { held = true; navigator.vibrate?.(30); equals(true); }, 900); });
+  b.addEventListener('pointerup', () => { clearTimeout(holdT); if (!held) press('='); });
+  b.addEventListener('pointerleave', () => clearTimeout(holdT));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+// back to the calculator after a minute away
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (roomRef && Date.now() - hiddenAt > 60000) location.reload();
+});
 
 // ---------------- live updates ----------------
 let unsubRoom, unsubMsgs;
@@ -370,14 +413,14 @@ function hearts() {
 
 async function notify(m) {
   if (window.Notification?.permission !== 'granted') return;
-  const body = m.kind === 'img' ? '📷 صورة' : m.kind === 'voice' ? '🎙 رسالة صوتية' : m.kind === 'heart' ? '💗 توحشاتك' : m.text;
+  // neutral on purpose: nothing on the lock screen gives the chat away
   const reg = await navigator.serviceWorker?.getRegistration();
-  reg?.showNotification(otherName(), { body, icon: 'icon-192.png', tag: 'msg', renotify: true });
+  reg?.showNotification('الحاسبة', { body: '📌 عندك تذكير جديد', icon: 'icon-192.png', tag: 'msg', renotify: true });
 }
 
 // ---------------- settings ----------------
 $('menuBtn').onclick = () => {
-  $('setName').value = localStorage.name || '';
+  $('setName').value = localStorage.name || room.names?.[uid] || '';
   $('setStart').value = room.start || '';
   $('sheet').classList.add('on');
 };
@@ -402,9 +445,8 @@ $('resetBtn').onclick = async () => {
   await fs.updateDoc(roomRef, { members: [uid] }).then(() => alert('تحيّد ✔')).catch(e => alert('ما قدرتش: ' + e.code));
 };
 $('logoutBtn').onclick = () => {
-  if (!confirm('غادي تخرج من هاد الجهاز. باش ترجع خاصك الرمز.')) return;
-  localStorage.removeItem('code'); location.reload();
+  location.reload();
 };
 $('viewer').onclick = () => $('viewer').classList.remove('on');
 
-boot();
+ready = boot(); ready.catch(() => {});

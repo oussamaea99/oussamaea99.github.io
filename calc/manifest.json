@@ -1,11 +1,11 @@
 {
-  "name": "قلبين",
-  "short_name": "قلبين",
+  "name": "الحاسبة",
+  "short_name": "الحاسبة",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#fff0f5",
-  "theme_color": "#ff4f8b",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "dir": "rtl",
   "lang": "ar",
   "icons": [

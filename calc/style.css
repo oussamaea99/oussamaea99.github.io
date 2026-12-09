@@ -6,7 +6,15 @@ button{font:inherit;border:0;cursor:pointer;color:inherit;background:none}
 input,textarea{font:inherit;color:var(--text)}
 .page{display:none;height:100%;flex-direction:column}
 .page.on{display:flex}
-#setup,#join{align-items:center;justify-content:center;gap:16px;padding:30px;text-align:center}
+#calc{position:fixed;inset:0;z-index:50;background:#000;color:#fff;justify-content:flex-end;padding:20px 16px calc(env(safe-area-inset-bottom) + 22px);direction:ltr}
+.c-expr{text-align:right;font-size:26px;color:#8e8e93;min-height:34px;padding:0 10px;word-break:break-all}
+.c-out{text-align:right;font-size:72px;font-weight:300;padding:0 10px 14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.c-keys{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.c-keys button{aspect-ratio:1;border-radius:50%;background:#333;color:#fff;font-size:32px;font-weight:400;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.c-keys button:active{filter:brightness(1.5)}
+.c-keys .fn{background:#a5a5a5;color:#000}
+.c-keys .op{background:#ff9f0a;font-size:38px}
+.c-keys .zero{grid-column:span 2;aspect-ratio:auto;border-radius:60px;text-align:left;padding-left:32px}
 .logo{font-size:84px;animation:beat 1.4s infinite}
 h1{font-size:40px;color:var(--pink);font-weight:800}
 .soft{color:var(--soft);font-size:17px}

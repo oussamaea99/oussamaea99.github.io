@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>قلبين</title>
-<meta name="theme-color" content="#ff4f8b">
+<title>الحاسبة</title>
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="قلبين">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="الحاسبة">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
@@ -17,23 +17,17 @@
 <body>
 <div id="hearts"></div>
 
-<!-- first time: Firebase not configured yet -->
-<section id="setup" class="page">
-  <div class="logo">💕</div>
-  <h1>قلبين</h1>
-  <p class="soft">التطبيق مازال ما تربطش بقاعدة البيانات. خاص صاحب التطبيق يزيد إعدادات Firebase فالملف <b>config.js</b>.</p>
-</section>
-
-<!-- join with the shared secret -->
-<section id="join" class="page">
-  <div class="logo">💕</div>
-  <h1>قلبين</h1>
-  <p class="soft">مكان خاص غير بيناتكم بجوج</p>
-  <input id="myName" placeholder="سميتك" maxlength="30" autocomplete="off">
-  <input id="code" placeholder="الرمز السري المشترك" maxlength="80" autocomplete="off" type="password">
-  <p class="hint">نفس الرمز كتكتبوه بجوج. هو اللي كيشفّر الرسائل، فاختارو رمز طويل وما تقولوه لحتى واحد.</p>
-  <button id="joinBtn" class="main">دخول ❤️</button>
-  <p id="joinErr" class="err"></p>
+<!-- what anyone sees: a normal working calculator -->
+<section id="calc" class="page on">
+  <div id="cExpr" class="c-expr"></div>
+  <div id="cOut" class="c-out">0</div>
+  <div class="c-keys">
+    <button data-k="C" class="fn">C</button><button data-k="back" class="fn">⌫</button><button data-k="%" class="fn">%</button><button data-k="/" class="op">÷</button>
+    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button data-k="*" class="op">×</button>
+    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button data-k="-" class="op">−</button>
+    <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button data-k="+" class="op">+</button>
+    <button data-k="0" class="zero">0</button><button data-k=".">.</button><button data-k="=" id="eq" class="op">=</button>
+  </div>
 </section>
 
 <!-- the chat -->
@@ -68,7 +62,7 @@
     <button id="saveSet" class="main">حفظ</button>
     <button id="notifBtn">🔔 تفعيل الإشعارات</button>
     <button id="resetBtn">📱 حبيبتي بدّلات الجوال (حيّد الجهاز الآخر)</button>
-    <button id="logoutBtn">🚪 خروج من هاد الجهاز</button>
+    <button id="logoutBtn">🔒 قفل (رجوع للحاسبة)</button>
     <button id="closeSet">رجوع</button>
   </div>
 </div>
