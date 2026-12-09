@@ -1,0 +1,21 @@
+rules_version = '2';
+// A chat room belongs to the first two devices that join it with the shared secret code.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    match /rooms/{room} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.members == [request.auth.uid];
+      allow update: if request.auth != null && (
+        // a member changes names, typing, read marks… (or resets the room to only themselves)
+        (request.auth.uid in resource.data.members &&
+          (request.resource.data.members == resource.data.members || request.resource.data.members == [request.auth.uid]))
+        // the second person joins
+        || (resource.data.members.size() < 2 && request.resource.data.members == resource.data.members.concat([request.auth.uid]))
+      );
+      match /{rest=**} {
+        allow read, write: if request.auth != null
+          && request.auth.uid in get(/databases/$(db)/documents/rooms/$(room)).data.members;
+      }
+    }
+  }
+}

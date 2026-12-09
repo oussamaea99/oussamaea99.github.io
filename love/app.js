@@ -1,0 +1,372 @@
+// قلبين — a private two-person chat. Messages are encrypted on the phone with a key made from the
+// shared secret code, so the database only ever stores scrambled text.
+import { FIREBASE_CONFIG } from './config.js';
+
+const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+const show = id => document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === id));
+
+let fs, auth, db, uid, rid, key, roomRef, room = {}, msgs = [], lastNotified = Date.now();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------------- encryption ----------------
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function sha(s) {
+  const h = await crypto.subtle.digest('SHA-256', enc.encode(s));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function makeKey(code, room) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: enc.encode('qalbayn:' + room), iterations: 200000, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
+  return { iv: b64(iv), ct: b64(new Uint8Array(ct)) };
+}
+async function unseal(box) {
+  try {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct));
+    return JSON.parse(dec.decode(pt));
+  } catch (e) { return { text: '🔒 ما قدرتش نفتح هاد الرسالة' }; }
+}
+
+// ---------------- start ----------------
+async function boot() {
+  if (!FIREBASE_CONFIG) { show('setup'); return; }
+  const [{ initializeApp }, A, F] = await Promise.all([
+    import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')
+  ]);
+  fs = F;
+  const app = initializeApp(FIREBASE_CONFIG);
+  auth = A.getAuth(app);
+  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() }); } catch (e) { db = F.getFirestore(app); }
+  A.onAuthStateChanged(auth, async u => {
+    if (!u) { await A.signInAnonymously(auth).catch(e => err('ما قدرتش نتصل: ' + e.code)); return; }
+    uid = u.uid;
+    const code = localStorage.code, name = localStorage.name;
+    if (code && name) enter(code, name).catch(() => show('join')); else show('join');
+  });
+}
+
+function err(t) { $('joinErr').textContent = t; }
+
+$('joinBtn').onclick = async () => {
+  const name = $('myName').value.trim(), code = $('code').value.trim();
+  if (!name) return err('كتب سميتك');
+  if (code.length < 6) return err('الرمز خاصو يكون 6 حروف على الأقل');
+  if (!uid) return err('مازال كنتصل… عاود من بعد ثانية');
+  $('joinBtn').disabled = true; err('');
+  try { await enter(code, name, true); }
+  catch (e) { err(e.message || 'وقع مشكل'); }
+  $('joinBtn').disabled = false;
+};
+
+async function enter(code, name, fresh = false) {
+  const F = fs;
+  rid = await sha('room:' + code);
+  key = await makeKey(code, rid);
+  roomRef = F.doc(db, 'rooms', rid);
+  const snap = await F.getDoc(roomRef);
+  if (!snap.exists()) {
+    await F.setDoc(roomRef, { members: [uid], names: { [uid]: name }, created: Date.now() });
+  } else {
+    const d = snap.data();
+    if (!d.members.includes(uid)) {
+      if (d.members.length >= 2) throw new Error('هاد المكان فيه جوج ديجا 💔 إلا بدّلتي الجوال، خاص الآخر يحيّد الجهاز القديم من الإعدادات');
+      await F.updateDoc(roomRef, { members: [...d.members, uid], ['names.' + uid]: name });
+    } else if (fresh || d.names?.[uid] !== name) await F.updateDoc(roomRef, { ['names.' + uid]: name });
+  }
+  localStorage.code = code; localStorage.name = name;
+  show('chat');
+  listen();
+}
+
+// ---------------- live updates ----------------
+let unsubRoom, unsubMsgs;
+function listen() {
+  const F = fs;
+  unsubRoom?.(); unsubMsgs?.();
+  unsubRoom = F.onSnapshot(roomRef, s => { room = s.data() || {}; header(); renderTicks(); });
+  const q = F.query(F.collection(roomRef, 'msgs'), F.orderBy('t'), F.limitToLast(400));
+  unsubMsgs = F.onSnapshot(q, async s => {
+    const out = [];
+    for (const d of s.docs) {
+      const m = d.data();
+      out.push({ id: d.id, from: m.from, t: m.t, react: m.react || {}, ...(await unseal(m.box)) });
+    }
+    const fresh = out.filter(m => m.from !== uid && m.t > lastNotified);
+    msgs = out;
+    render();
+    if (fresh.length) {
+      lastNotified = Math.max(...fresh.map(m => m.t));
+      if (fresh.some(m => m.kind === 'heart')) hearts();
+      if (document.hidden) notify(fresh[fresh.length - 1]);
+    }
+    markRead();
+  });
+  setInterval(ping, 30000); ping();
+}
+
+const other = () => (room.members || []).find(m => m !== uid);
+const otherName = () => room.names?.[other()] || 'حبيبي';
+
+function header() {
+  $('otherName').textContent = other() ? otherName() : 'كنتسناو الطرف الآخر…';
+  const o = other(), seen = room.seen?.[o] || 0, typing = room.typing?.[o] || 0;
+  $('typing').classList.toggle('on', Date.now() - typing < 6000);
+  $('status').textContent = !o ? 'صيفط ليها الرابط والرمز' : Date.now() - typing < 6000 ? 'كتكتب…'
+    : Date.now() - seen < 70000 ? 'متصل(ة) دابا' : seen ? 'آخر ظهور ' + when(seen) : '';
+  const start = room.start;
+  if (start) {
+    const days = Math.floor((Date.now() - new Date(start).getTime()) / 86400000);
+    $('days').textContent = `💕 ${days} يوم مع بعض`;
+  } else $('days').textContent = '';
+}
+setInterval(() => roomRef && header(), 5000);
+
+function when(t) {
+  const d = new Date(t), now = new Date();
+  const hm = d.toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return 'اليوم ' + hm;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'البارح ' + hm;
+  return d.toLocaleDateString('ar-MA', { day: 'numeric', month: 'long' }) + ' ' + hm;
+}
+
+function ping() { if (!document.hidden && roomRef) fs.updateDoc(roomRef, { ['seen.' + uid]: Date.now() }).catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); markRead(); } });
+
+let readTimer;
+function markRead() {
+  if (document.hidden || !msgs.length) return;
+  const last = Math.max(0, ...msgs.filter(m => m.from !== uid).map(m => m.t));
+  if (last > (room.read?.[uid] || 0)) {
+    clearTimeout(readTimer);
+    readTimer = setTimeout(() => fs.updateDoc(roomRef, { ['read.' + uid]: last }).catch(() => {}), 400);
+  }
+}
+
+// ---------------- showing messages ----------------
+function render() {
+  const list = $('list');
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+  list.innerHTML = '';
+  let lastDay = '';
+  for (const m of msgs) {
+    const day = new Date(m.t).toDateString();
+    if (day !== lastDay) {
+      lastDay = day;
+      const d = document.createElement('div'); d.className = 'day';
+      d.textContent = when(m.t).replace(/ \S+$/, '');
+      list.appendChild(d);
+    }
+    list.appendChild(bubble(m));
+  }
+  renderTicks();
+  if (atBottom || msgs.length && msgs[msgs.length - 1].from === uid) list.scrollTop = list.scrollHeight;
+}
+
+function bubble(m) {
+  const el = document.createElement('div');
+  el.className = 'm ' + (m.from === uid ? 'me' : 'them') + (m.kind === 'heart' ? ' heart' : '');
+  el.dataset.id = m.id; el.dataset.t = m.t;
+  if (m.kind === 'img') {
+    const img = new Image(); img.src = m.data; img.onclick = () => { $('viewImg').src = m.data; $('viewer').classList.add('on'); };
+    img.onload = () => { const l = $('list'); if (l.scrollHeight - l.scrollTop - l.clientHeight < 400) l.scrollTop = l.scrollHeight; };
+    el.appendChild(img);
+  } else if (m.kind === 'voice') {
+    el.appendChild(voice(m.data, m.dur));
+  } else if (m.kind === 'heart') {
+    el.textContent = '💗';
+  } else el.appendChild(document.createTextNode(m.text || ''));
+  if (m.kind !== 'heart') {
+    const meta = document.createElement('div'); meta.className = 'meta';
+    meta.innerHTML = `<span>${new Date(m.t).toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' })}</span>`
+      + (m.from === uid ? '<span class="tick">✓</span>' : '');
+    el.appendChild(meta);
+  }
+  const r = Object.values(m.react || {}).filter(Boolean);
+  if (r.length) { el.classList.add('has-react'); const s = document.createElement('span'); s.className = 'react'; s.textContent = r.join(''); el.appendChild(s); }
+  // double tap: ❤️ on the message
+  let lastTap = 0;
+  el.addEventListener('click', () => {
+    const now = Date.now();
+    if (now - lastTap < 320) toggleReact(m);
+    lastTap = now;
+  });
+  return el;
+}
+
+function renderTicks() {
+  const theirRead = room.read?.[other()] || 0;
+  document.querySelectorAll('.m.me .tick').forEach(t => {
+    const read = +t.closest('.m').dataset.t <= theirRead;
+    t.textContent = read ? '✓✓' : '✓'; t.classList.toggle('read', read);
+  });
+}
+
+function toggleReact(m) {
+  const has = m.react?.[uid];
+  fs.updateDoc(fs.doc(roomRef, 'msgs', m.id), { ['react.' + uid]: has ? null : '❤️' }).catch(() => {});
+}
+
+function voice(src, dur) {
+  const w = document.createElement('div'); w.className = 'voice';
+  const b = document.createElement('button'); b.textContent = '▶';
+  const bar = document.createElement('div'); bar.className = 'bar'; const fill = document.createElement('i'); bar.appendChild(fill);
+  const t = document.createElement('span'); t.textContent = fmt(dur || 0);
+  const a = new Audio(src);
+  b.onclick = e => { e.stopPropagation(); if (a.paused) { document.querySelectorAll('audio').forEach(x => x.pause()); a.play().catch(() => alert('ما قدرتش نشغّل هاد الصوت فهاد الجوال')); } else a.pause(); };
+  a.onplay = () => b.textContent = '⏸'; a.onpause = a.onended = () => { b.textContent = '▶'; };
+  a.ontimeupdate = () => { fill.style.width = (a.currentTime / (a.duration || dur || 1) * 100) + '%'; t.textContent = fmt(a.currentTime); };
+  w.append(b, bar, t);
+  return w;
+}
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+// ---------------- sending ----------------
+async function send(obj) {
+  const t = Date.now();
+  try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, box: await seal(obj) }); }
+  catch (e) { alert('ما تصيفطاتش: ' + (e.code || e.message)); }
+}
+
+const msg = $('msg');
+msg.addEventListener('input', () => {
+  msg.style.height = 'auto'; msg.style.height = Math.min(msg.scrollHeight, 120) + 'px';
+  $('sendBtn').textContent = msg.value.trim() ? '➤' : '🎙';
+  typingPing();
+});
+let lastTyping = 0;
+function typingPing() {
+  if (Date.now() - lastTyping < 3000) return;
+  lastTyping = Date.now();
+  fs.updateDoc(roomRef, { ['typing.' + uid]: lastTyping }).catch(() => {});
+}
+$('sendBtn').onclick = () => {
+  const text = msg.value.trim();
+  if (!text) return startRec();
+  msg.value = ''; msg.dispatchEvent(new Event('input')); msg.focus();
+  fs.updateDoc(roomRef, { ['typing.' + uid]: 0 }).catch(() => {});
+  lastTyping = 0;
+  send({ kind: 'text', text });
+};
+msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('sendBtn').click(); } });
+
+$('missBtn').onclick = () => { hearts(); send({ kind: 'heart' }); };
+
+// photos: shrunk on the phone so they stay light
+$('photoBtn').onclick = () => $('photoIn').click();
+$('photoIn').onchange = async () => {
+  const f = $('photoIn').files[0]; $('photoIn').value = '';
+  if (!f) return;
+  const bmp = await createImageBitmap(f).catch(() => null);
+  if (!bmp) return alert('ما قدرتش نفتح الصورة');
+  let max = 1280, q = 0.75, data;
+  do {
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    data = c.toDataURL('image/jpeg', q);
+    max *= 0.8; q -= 0.08;
+  } while (data.length > 450000 && max > 300);
+  send({ kind: 'img', data });
+};
+
+// voice messages (up to 1 minute)
+let rec, chunks, recStart, recTimer;
+async function startRec() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return alert('خاص تسمح بالميكروفون باش تسجّل'); }
+  const type = ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm'].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+  rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : {});
+  chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.start();
+  recStart = Date.now();
+  $('rec').classList.add('on'); document.querySelector('footer').style.display = 'none';
+  recTimer = setInterval(() => {
+    const s = (Date.now() - recStart) / 1000;
+    $('recTime').textContent = fmt(s);
+    if (s >= 60) stopRec(true);
+  }, 250);
+}
+function stopRec(sendIt) {
+  if (!rec) return;
+  clearInterval(recTimer);
+  const r = rec; rec = null;
+  const dur = (Date.now() - recStart) / 1000;
+  r.onstop = () => {
+    r.stream.getTracks().forEach(t => t.stop());
+    if (!sendIt || dur < 0.7) return;
+    const blob = new Blob(chunks, { type: r.mimeType || 'audio/mp4' });
+    const fr = new FileReader();
+    fr.onload = () => send({ kind: 'voice', data: fr.result, dur });
+    fr.readAsDataURL(blob);
+  };
+  r.stop();
+  $('rec').classList.remove('on'); document.querySelector('footer').style.display = '';
+}
+$('recSend').onclick = () => stopRec(true);
+$('recCancel').onclick = () => stopRec(false);
+
+// ---------------- hearts, notifications ----------------
+function hearts() {
+  const box = $('hearts');
+  for (let i = 0; i < 22; i++) {
+    const h = document.createElement('span');
+    h.textContent = ['💗', '💖', '💕', '❤️', '💘'][i % 5];
+    h.style.left = Math.random() * 100 + 'vw';
+    h.style.fontSize = 22 + Math.random() * 30 + 'px';
+    h.style.animationDelay = Math.random() * 0.8 + 's';
+    box.appendChild(h);
+    setTimeout(() => h.remove(), 4200);
+  }
+  navigator.vibrate?.([60, 80, 60]);
+}
+
+async function notify(m) {
+  if (window.Notification?.permission !== 'granted') return;
+  const body = m.kind === 'img' ? '📷 صورة' : m.kind === 'voice' ? '🎙 رسالة صوتية' : m.kind === 'heart' ? '💗 توحشاتك' : m.text;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  reg?.showNotification(otherName(), { body, icon: 'icon-192.png', tag: 'msg', renotify: true });
+}
+
+// ---------------- settings ----------------
+$('menuBtn').onclick = () => {
+  $('setName').value = localStorage.name || '';
+  $('setStart').value = room.start || '';
+  $('sheet').classList.add('on');
+};
+$('closeSet').onclick = () => $('sheet').classList.remove('on');
+$('sheet').onclick = e => { if (e.target.id === 'sheet') $('sheet').classList.remove('on'); };
+$('saveSet').onclick = async () => {
+  const name = $('setName').value.trim(), start = $('setStart').value;
+  const up = {};
+  if (name) { up['names.' + uid] = name; localStorage.name = name; }
+  if (start) up.start = start;
+  await fs.updateDoc(roomRef, up).catch(() => {});
+  $('sheet').classList.remove('on');
+};
+$('notifBtn').onclick = async () => {
+  if (!('Notification' in window)) return alert('فآيفون: زيد التطبيق للشاشة الرئيسية أولاً (مشاركة ← إضافة إلى الشاشة الرئيسية)، ومن بعد حلّو من تمّ');
+  const p = await Notification.requestPermission();
+  alert(p === 'granted' ? 'تفعّلات 🔔' : 'ما تفعّلاتش');
+};
+$('resetBtn').onclick = async () => {
+  if (!confirm('غادي يتحيّد الجهاز الآخر، وتقدر هي تدخل من جديد بالجوال الجديد بنفس الرمز. متأكد؟')) return;
+  await fs.updateDoc(roomRef, { members: [uid] }).then(() => alert('تحيّد ✔')).catch(e => alert('ما قدرتش: ' + e.code));
+};
+$('logoutBtn').onclick = () => {
+  if (!confirm('غادي تخرج من هاد الجهاز. باش ترجع خاصك الرمز.')) return;
+  localStorage.removeItem('code'); location.reload();
+};
+$('viewer').onclick = () => $('viewer').classList.remove('on');
+
+boot();

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>قلبين</title>
+<meta name="theme-color" content="#ff4f8b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="قلبين">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="hearts"></div>
+
+<!-- first time: Firebase not configured yet -->
+<section id="setup" class="page">
+  <div class="logo">💕</div>
+  <h1>قلبين</h1>
+  <p class="soft">التطبيق مازال ما تربطش بقاعدة البيانات. خاص صاحب التطبيق يزيد إعدادات Firebase فالملف <b>config.js</b>.</p>
+</section>
+
+<!-- join with the shared secret -->
+<section id="join" class="page">
+  <div class="logo">💕</div>
+  <h1>قلبين</h1>
+  <p class="soft">مكان خاص غير بيناتكم بجوج</p>
+  <input id="myName" placeholder="سميتك" maxlength="30" autocomplete="off">
+  <input id="code" placeholder="الرمز السري المشترك" maxlength="80" autocomplete="off" type="password">
+  <p class="hint">نفس الرمز كتكتبوه بجوج. هو اللي كيشفّر الرسائل، فاختارو رمز طويل وما تقولوه لحتى واحد.</p>
+  <button id="joinBtn" class="main">دخول ❤️</button>
+  <p id="joinErr" class="err"></p>
+</section>
+
+<!-- the chat -->
+<section id="chat" class="page">
+  <header>
+    <div class="avatar">💗</div>
+    <div class="who">
+      <div id="otherName">…</div>
+      <div id="status" class="status"></div>
+    </div>
+    <button id="missBtn" class="icon" title="توحشتك">💌</button>
+    <button id="menuBtn" class="icon" title="الإعدادات">⋮</button>
+  </header>
+  <div id="days" class="days"></div>
+  <main id="list"></main>
+  <div id="typing" class="typing"><span></span><span></span><span></span></div>
+  <footer>
+    <button id="photoBtn" class="icon">📷</button>
+    <input id="photoIn" type="file" accept="image/*" hidden>
+    <textarea id="msg" rows="1" placeholder="كتب رسالة…"></textarea>
+    <button id="sendBtn" class="send">🎙</button>
+  </footer>
+  <div id="rec" class="rec"><span class="dot"></span><span id="recTime">0:00</span><button id="recCancel">إلغاء</button><button id="recSend" class="main">إرسال</button></div>
+</section>
+
+<!-- settings -->
+<div id="sheet" class="sheet">
+  <div class="card">
+    <h2>الإعدادات</h2>
+    <label>سميتك<input id="setName" maxlength="30"></label>
+    <label>نهار بدينا 💕<input id="setStart" type="date"></label>
+    <button id="saveSet" class="main">حفظ</button>
+    <button id="notifBtn">🔔 تفعيل الإشعارات</button>
+    <button id="resetBtn">📱 حبيبتي بدّلات الجوال (حيّد الجهاز الآخر)</button>
+    <button id="logoutBtn">🚪 خروج من هاد الجهاز</button>
+    <button id="closeSet">رجوع</button>
+  </div>
+</div>
+
+<div id="viewer" class="viewer"><img id="viewImg"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
