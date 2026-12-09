@@ -710,15 +710,35 @@ async function notify(m) {
 }
 
 // ---------------- settings ----------------
+// the day you met: three simple lists (day / month / year) instead of a calendar that has to be
+// scrolled back year by year
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'ماي', 'يونيو', 'يوليوز', 'غشت', 'شتنبر', 'أكتوبر', 'نونبر', 'دجنبر'];
+function fillDate(v) {
+  const now = new Date(), y0 = now.getFullYear();
+  const opt = (sel, items) => { sel.innerHTML = '<option value="">—</option>' + items.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); };
+  opt($('sDay'), Array.from({ length: 31 }, (_, i) => [i + 1, i + 1]));
+  opt($('sMonth'), MONTHS.map((m, i) => [i + 1, m]));
+  opt($('sYear'), Array.from({ length: 40 }, (_, i) => [y0 - i, y0 - i]));
+  const [y, m, d] = (v || '').split('-').map(Number);
+  $('sDay').value = d || ''; $('sMonth').value = m || ''; $('sYear').value = y || '';
+}
+function readDate() {
+  const d = +$('sDay').value, m = +$('sMonth').value, y = +$('sYear').value;
+  if (!d || !m || !y) return '';
+  const dt = new Date(y, m - 1, d);
+  if (dt.getMonth() !== m - 1) { alert('هاد التاريخ ما كاينش'); return ''; }
+  if (dt > new Date()) { alert('التاريخ خاصو يكون فاللي فات'); return ''; }
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
 $('menuBtn').onclick = () => {
   $('setName').value = localStorage.name || room.names?.[uid] || '';
-  $('setStart').value = room.start || '';
+  fillDate(room.start);
   $('sheet').classList.add('on');
 };
 $('closeSet').onclick = () => $('sheet').classList.remove('on');
 $('sheet').onclick = e => { if (e.target.id === 'sheet') $('sheet').classList.remove('on'); };
 $('saveSet').onclick = async () => {
-  const name = $('setName').value.trim(), start = $('setStart').value;
+  const name = $('setName').value.trim(), start = readDate();
   const up = {};
   if (name) { up['names.' + uid] = name; localStorage.name = name; }
   if (start) up.start = start;

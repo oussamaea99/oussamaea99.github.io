@@ -177,3 +177,7 @@ body.dark .m.them .quote{background:rgba(255,255,255,.06)}
 body.dark .act-react{background:#2b1b24}body.dark .act-card .act-react button.on{background:#6e1c44}
 .m .react{bottom:-17px}
 .m.has-react{margin-bottom:17px}
+.datepick{display:flex;gap:8px;margin-top:-6px}
+.datepick select{flex:1;min-width:0;padding:12px 8px;border-radius:16px;border:2px solid #ffd1e1;font:inherit;font-size:17px;background:#fff;color:var(--text);text-align:center}
+.datepick #sMonth{flex:1.6}
+body.dark .datepick select{background:#2b1b24;border-color:#4a2a3a}
