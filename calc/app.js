@@ -401,6 +401,42 @@ function showHit() {
   jump(hits[hitI]);
 }
 
+// ---------------- shake to hide ----------------
+// A quick shake (3 strong jolts in under a second) jumps straight back to the calculator.
+// iPhone asks once for motion access; that question can only come after a tap, so we ask on the
+// first tap inside the chat.
+const shakeOn = () => localStorage.shake !== 'off';
+function lockNow() {
+  if (!roomRef) return;
+  $('list').innerHTML = ''; show('calc');
+  location.reload();
+}
+let jolts = [], lastSign = 0;
+addEventListener('devicemotion', e => {
+  if (!shakeOn() || !roomRef) return;
+  const a = e.acceleration;
+  let x = a?.x, y = a?.y, z = a?.z;
+  if (x == null) { const g = e.accelerationIncludingGravity; if (!g) return; x = g.x; y = g.y; z = (g.z || 0) - 9.8; }
+  const big = Math.max(Math.abs(x || 0), Math.abs(y || 0), Math.abs(z || 0));
+  if (big < 15) return;
+  const axis = [x, y, z].reduce((m, v) => Math.abs(v || 0) > Math.abs(m) ? v : m, 0), sign = Math.sign(axis);
+  if (sign === lastSign) return;  // count changes of direction, not one long push
+  lastSign = sign;
+  const now = Date.now();
+  jolts = jolts.filter(t => now - t < 900); jolts.push(now);
+  if (jolts.length >= 3) { jolts = []; navigator.vibrate?.(40); lockNow(); }
+});
+let motionAsked = false;
+function askMotion() {
+  if (motionAsked || !shakeOn()) return;
+  motionAsked = true;
+  if (typeof DeviceMotionEvent?.requestPermission === 'function') DeviceMotionEvent.requestPermission().catch(() => {});
+}
+$('chat').addEventListener('pointerdown', askMotion);
+function shakeLabel() { $('shakeBtn').textContent = '📳 هز التيليفون = قفل: ' + (shakeOn() ? 'مشعول' : 'مطفي'); }
+$('shakeBtn').onclick = () => { localStorage.shake = shakeOn() ? 'off' : 'on'; motionAsked = false; askMotion(); shakeLabel(); };
+shakeLabel();
+
 // ---------------- theme ----------------
 const THEMES = { auto: 'تلقائي', light: 'فاتح', dark: 'غامق' };
 const darkMQ = matchMedia('(prefers-color-scheme: dark)');
