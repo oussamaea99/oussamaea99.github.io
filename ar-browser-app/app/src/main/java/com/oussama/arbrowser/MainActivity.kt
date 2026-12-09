@@ -536,6 +536,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         controls = dock
         showControlsBtn = circleButton("expand_less", 120) { setControlsVisible(true) }.apply { visibility = View.GONE }
         holder.addView(dock, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(24, 0, 24, 44) })
+        holder.translationZ = 500f            // always above the floating screens
         holder.addView(showControlsBtn, FrameLayout.LayoutParams(120, 120, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 50 })
         return holder
     }

@@ -13,7 +13,7 @@ class HandOverlay(c: Context) : View(c) {
     private var pinch = false
 
     private val bone = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xCCFFFFFF.toInt(); strokeWidth = 7f; strokeCap = Paint.Cap.ROUND
+        color = 0x99FFFFFF.toInt(); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND
     }
     private val joint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
     private val jointEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -42,8 +42,8 @@ class HandOverlay(c: Context) : View(c) {
             c.drawLine(p[a], p[a + 1], p[b], p[b + 1], bone)
         }
         for (i in 0 until 21) {
-            c.drawCircle(p[i * 2], p[i * 2 + 1], 10f, joint)
-            c.drawCircle(p[i * 2], p[i * 2 + 1], 10f, jointEdge)
+            c.drawCircle(p[i * 2], p[i * 2 + 1], 7f, joint)
+            c.drawCircle(p[i * 2], p[i * 2 + 1], 7f, jointEdge)
         }
         if (pinch) c.drawCircle(cx, cy, 26f, fill)
         c.drawCircle(cx, cy, if (pinch) 26f else 34f, ring)
