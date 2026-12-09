@@ -102,7 +102,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     ) {
         var mobileUA = ""
         var tall = true
-        val h get() = if (tall) tallH else wideH
+        var sc = 1f                // window area: bigger shows more of the page, text stays the same size
+        val pxW get() = (panelW * sc).toInt()
+        val h get() = ((if (tall) tallH else wideH) * sc).toInt()
         val totalH get() = h + chromeH
         lateinit var card: CurveCard
         lateinit var grip: View
@@ -486,11 +488,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (twoHand && (r0 > 0.48f || r1 > 0.48f)) twoHand = false
             else if (!twoHand && r0 < 0.32f && r1 < 0.32f) {
                 if (pinching) { touch(MotionEvent.ACTION_CANCEL); pinching = false }
-                twoHand = true; zoomD0 = gap; zoomW0 = selected!!.worldW
+                twoHand = true; zoomD0 = gap; zoomW0 = selected!!.sc
                 root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             }
             if (twoHand) {
-                selected!!.worldW = (zoomW0 * gap / zoomD0).coerceIn(0.4f, 6f)
+                selected!!.let { resizeArea(it, zoomW0 * gap / zoomD0 / it.sc) }
                 handOverlay.show(all[0], (midX(all[0]) + midX(all[1])) / 2, (midY(all[0]) + midY(all[1])) / 2, true, miniHand, 1f, 0f)
                 return@runOnUiThread
             }
@@ -697,7 +699,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 MotionEvent.ACTION_DOWN -> { rsx = e.rawX; rsy = e.rawY; select(s); v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(100).start() }
                 MotionEvent.ACTION_MOVE -> {
                     val dd = (e.rawX - rsx) - (e.rawY - rsy)
-                    s.worldW = (s.worldW * exp(dd / 520f)).coerceIn(0.4f, 6f)
+                    resizeArea(s, exp(dd / 520f))
                     rsx = e.rawX; rsy = e.rawY
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
@@ -734,7 +736,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         panel.addView(col, FrameLayout.LayoutParams(-1, -1))
         panel.onTouchStart = { select(s) }
 
-        scene.addView(panel, scene.indexOfChild(gazeDot), FrameLayout.LayoutParams(panelW, s.totalH, Gravity.TOP or Gravity.START))
+        scene.addView(panel, scene.indexOfChild(gazeDot), FrameLayout.LayoutParams(s.pxW, s.totalH, Gravity.TOP or Gravity.START))
         screens.add(s)
         web.loadUrl(url)
         select(s)
@@ -747,10 +749,28 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     /** Switch a screen between tall and wide; keep its width in the world the same. */
+    /**
+     * Make the window itself bigger or smaller (like dragging a window's corner): it gains or loses
+     * page area, while letters keep their size. Moving it nearer / farther is a different thing:
+     * that makes everything, letters too, look bigger or smaller.
+     */
+    private fun resizeArea(s: Screen, factor: Float) {
+        val n = (s.sc * factor).coerceIn(0.55f, 2.4f)
+        val real = n / s.sc
+        if (abs(real - 1f) < 0.002f) return
+        s.sc = n
+        s.worldW *= real
+        applySize(s)
+    }
+
+    private fun applySize(s: Screen) {
+        s.card.layoutParams = (s.card.layoutParams as LinearLayout.LayoutParams).apply { height = s.h }
+        s.panel.layoutParams = (s.panel.layoutParams as FrameLayout.LayoutParams).apply { width = s.pxW; height = s.totalH }
+    }
+
     private fun toggleShape(s: Screen) {
         s.tall = !s.tall
-        s.card.layoutParams = (s.card.layoutParams as LinearLayout.LayoutParams).apply { height = s.h }
-        s.panel.layoutParams = (s.panel.layoutParams as FrameLayout.LayoutParams).apply { height = s.totalH }
+        applySize(s)
         setIcon(s.shapeIcon, if (s.tall) "crop_landscape" else "crop_portrait")
         if (!s.tall) s.worldW = maxOf(s.worldW, 1.6f)
         s.card.amount = if (s.tall) 0.10f else 0.16f
@@ -865,8 +885,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             background = glass(70f)
         }
         val screenRow = LinearLayout(this).apply {
-            addDock(this, "zoom_in", "كبّر") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } }
-            addDock(this, "zoom_out", "صغّر") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } }
+            addDock(this, "zoom_in", "كبّر") { selected?.let { resizeArea(it, 1.15f) } }
+            addDock(this, "zoom_out", "صغّر") { selected?.let { resizeArea(it, 1 / 1.15f) } }
             addDock(this, "arrow_upward", "أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } }
             addDock(this, "arrow_downward", "أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } }
             addDock(this, "center_focus_strong", "قدامي") { selected?.let { val (y, p) = facing(); animateTo(it, y, p, it.dist, it.worldW) } }
@@ -1591,9 +1611,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val p = s.panel
         val k = p.scaleX
         glow.pivotX = glowSize / 2f; glow.pivotY = glowSize / 2f
-        glow.translationX = p.translationX + panelW / 2f - glowSize / 2f
+        glow.translationX = p.translationX + s.pxW / 2f - glowSize / 2f
         glow.translationY = p.translationY + s.totalH / 2f - chromeH / 2f * k - glowSize / 2f
-        glow.scaleX = k * 1.3f; glow.scaleY = k
+        glow.scaleX = k * 1.3f * s.sc; glow.scaleY = k * s.sc
         glow.rotation = p.rotation
         glow.visibility = p.visibility
     }
@@ -1606,9 +1626,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val p = s.panel
         if (p.visibility != View.VISIBLE) return
         val k = p.scaleX
-        val cx = p.translationX + panelW / 2f + scene.left
+        val cx = p.translationX + s.pxW / 2f + scene.left
         val cy = p.translationY + s.totalH / 2f - chromeH / 2f * k + scene.top
-        val hw = panelW * k / 2f * 0.9f; val hh = s.h * k / 2f * 0.8f
+        val hw = s.pxW * k / 2f * 0.9f; val hh = s.h * k / 2f * 0.8f
         val r = Rect(
             (cx - hw).toInt().coerceAtLeast(0), (cy - hh).toInt().coerceAtLeast(0),
             (cx + hw).toInt().coerceAtMost(root.width), (cy + hh).toInt().coerceAtMost(root.height)
@@ -1736,8 +1756,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 has("ليل", "صراصير") -> setAmbient(Ambient.NIGHT)
                 else -> showSounds()
             }
-            has("كبر") -> selected?.let { animateTo(it, it.yaw, it.pitch, it.dist, (it.worldW * 1.3f).coerceAtMost(6f)) }
-            has("صغر") -> selected?.let { animateTo(it, it.yaw, it.pitch, it.dist, (it.worldW / 1.3f).coerceAtLeast(0.4f)) }
+            has("كبر") -> selected?.let { resizeArea(it, 1.3f) }
+            has("صغر") -> selected?.let { resizeArea(it, 1 / 1.3f) }
             has("ابعد", "بعدها", "بعد الشاشه") -> selected?.let { animateTo(it, it.yaw, it.pitch, (it.dist + 0.8f).coerceAtMost(10f), it.worldW) }
             has("قرب") -> selected?.let { animateTo(it, it.yaw, it.pitch, (it.dist - 0.6f).coerceAtLeast(0.8f), it.worldW) }
             has("قدامي", "جيبها") -> selected?.let { val (y, p) = facing(); animateTo(it, y, p, it.dist, it.worldW) }
@@ -1903,7 +1923,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val list = JSONArray()
         for (s in screens) list.put(JSONObject().apply {
             put("url", s.web.url ?: ""); put("yaw", (s.yaw - y0).toDouble()); put("pitch", s.pitch.toDouble())
-            put("dist", s.dist.toDouble()); put("w", s.worldW.toDouble()); put("tall", s.tall)
+            put("dist", s.dist.toDouble()); put("w", s.worldW.toDouble()); put("sc", s.sc.toDouble()); put("tall", s.tall)
             put("desktop", s.web.settings.userAgentString == desktopUA)
         })
         val o = JSONObject().put("name", name).put("env", prefs.getString("env_label", "")).put("screens", list)
@@ -1937,6 +1957,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (s.tall != j.optBoolean("tall", true)) toggleShape(s)
             s.dist = j.optDouble("dist", 2.7).toFloat()
             s.worldW = j.optDouble("w", 1.1).toFloat()
+            s.sc = j.optDouble("sc", 1.0).toFloat(); applySize(s)
             if (j.optBoolean("desktop")) { s.web.settings.userAgentString = desktopUA; s.web.loadUrl(url) }
         }
         o.optString("env").takeIf { it.isNotBlank() }?.let { applyEnvLabel(it) }
@@ -1975,7 +1996,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun place(s: Screen, w: Float, h: Float, f: Float) {
         val p = s.panel
-        p.pivotX = panelW / 2f
+        p.pivotX = s.pxW / 2f
         p.pivotY = s.totalH / 2f
         val a = s.appear
         if (a <= 0.01f || (cinema && s != selected)) { p.visibility = View.INVISIBLE; s.gain = 0.25f; return }
@@ -1983,8 +2004,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val grow = 0.82f + 0.18f * a
         if (locked && s == selected) {
             s.pan = 0f; s.gain = 1f
-            val k = minOf(w * 0.94f / panelW, h * 0.66f / s.totalH) * grow
-            p.translationX = w / 2 - panelW / 2f
+            val k = minOf(w * 0.94f / s.pxW, h * 0.66f / s.totalH) * grow
+            p.translationX = w / 2 - s.pxW / 2f
             p.translationY = h * 0.40f - s.totalH / 2f
             p.scaleX = k; p.scaleY = k; p.rotation = 0f
             p.translationZ = 100f
@@ -2007,10 +2028,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val upx = rr[0] * ux + rr[4] * uy + rr[8] * uz
         val upy = rr[1] * ux + rr[5] * uy + rr[9] * uz
         val d = -pz
-        val k = f * s.worldW / (panelW * d) * grow
+        val k = f * s.worldW / (s.pxW * d) * grow
         s.pan = (px / d).coerceIn(-1f, 1f)
         s.gain = (1.8f / s.dist).coerceIn(0.3f, 1f)
-        p.translationX = w / 2 + f * px / d - panelW / 2f
+        p.translationX = w / 2 + f * px / d - s.pxW / 2f
         p.translationY = h / 2 - f * py / d - s.totalH / 2f
         p.scaleX = k; p.scaleY = k
         p.rotation = Math.toDegrees(atan2(upx, upy).toDouble()).toFloat()
