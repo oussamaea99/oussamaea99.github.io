@@ -349,10 +349,12 @@ function openAct(m) {
   actMsg = m;
   $('act').querySelector('[data-a="copy"]').style.display = m.kind === 'text' || !m.kind ? '' : 'none';
   $('act').querySelector('[data-a="del"]').style.display = m.from === uid ? '' : 'none';
+  $('actReact').querySelectorAll('button').forEach(b => b.classList.toggle('on', m.react?.[uid] === b.dataset.r));
   $('act').classList.add('on');
 }
 $('act').onclick = async e => {
-  const a = e.target.closest('button')?.dataset.a, m = actMsg;
+  const btn = e.target.closest('button'), a = btn?.dataset.a, m = actMsg;
+  if (btn?.dataset.r && m) { $('act').classList.remove('on'); return toggleReact(m, btn.dataset.r); }
   $('act').classList.remove('on');
   if (!a || !m) return;
   if (a === 'reply') setReply(m);
@@ -461,9 +463,10 @@ function renderTicks() {
   });
 }
 
-function toggleReact(m) {
+// one reaction per person per message; choosing the same one again removes it
+function toggleReact(m, e = '❤️') {
   const has = m.react?.[uid];
-  fs.updateDoc(fs.doc(roomRef, 'msgs', m.id), { ['react.' + uid]: has ? null : '❤️' }).catch(() => {});
+  fs.updateDoc(fs.doc(roomRef, 'msgs', m.id), { ['react.' + uid]: has === e ? null : e }).catch(() => {});
 }
 
 function voice(src, dur) {
