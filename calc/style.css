@@ -114,3 +114,10 @@ footer textarea{flex:1;resize:none;border:0;border-radius:22px;padding:11px 16px
 @keyframes shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-5px) rotate(-5deg)}40%,80%{transform:translateX(5px) rotate(5deg)}}
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
 @keyframes spin{to{transform:rotate(360deg)}}
+/* WhatsApp-like tails on the first bubble of each group, and a soft hearts wallpaper */
+main{padding-left:16px;padding-right:16px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cg fill='%23ff4f8b' fill-opacity='.07'%3E%3Cpath d='M20 30c-6-8-18-2-12 8l12 12 12-12c6-10-6-16-12-8z'/%3E%3Cpath d='M85 80c-4-5-12-1-8 5l8 8 8-8c4-6-4-10-8-5z'/%3E%3Ccircle cx='95' cy='25' r='3'/%3E%3Ccircle cx='30' cy='95' r='2'/%3E%3C/g%3E%3C/svg%3E")}
+.m.me:not(.cont):not(.sticker):not(.heart)::before,.m.them:not(.cont):not(.sticker):not(.heart)::before{content:"";position:absolute;top:0;width:0;height:0;border-top:12px solid}
+.m.me:not(.cont)::before{right:-8px;border-right:9px solid transparent;color:#ff5d95}
+.m.them:not(.cont)::before{left:-8px;border-left:9px solid transparent;color:#fff}
+.m.me:not(.cont):not(.sticker):not(.heart){border-top-right-radius:0}
+.m.them:not(.cont):not(.sticker):not(.heart){border-top-left-radius:0}
