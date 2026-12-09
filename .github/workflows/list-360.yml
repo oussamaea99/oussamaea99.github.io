@@ -1,0 +1,12 @@
+name: List 360 photos
+on:
+  push:
+    branches: [main]
+    paths: ["ar-browser-app/tools/list_polyhaven.py", ".github/workflows/list-360.yml"]
+  workflow_dispatch:
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ar-browser-app/tools/list_polyhaven.py
