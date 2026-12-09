@@ -173,6 +173,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         root.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
 
+        gainIdx = prefs.getInt("hand_gain", 1).coerceIn(0, gains.size - 1)
+        miniHand = prefs.getBoolean("hand_mini", true)
         val items = Env.items(this)
         val last = prefs.getString("env_label", null)
         val saved = last?.removePrefix("ph:")?.let { File(filesDir, "ph_$it.jpg") }
@@ -209,7 +211,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         "center_focus_strong" to "🎯", "tune" to "🎚", "expand_more" to "⌄", "expand_less" to "⌃",
         "zoom_in" to "🔍", "zoom_out" to "🔎", "arrow_upward" to "⬆", "arrow_downward" to "⬇",
         "arrow_back" to "‹", "refresh" to "⟳", "close" to "✕", "crop_portrait" to "▯",
-        "crop_landscape" to "▭", "public" to "🌐", "image" to "🖼", "pan_tool" to "✋"
+        "crop_landscape" to "▭", "public" to "🌐", "image" to "🖼", "pan_tool" to "✋", "speed" to "⚡", "picture_in_picture" to "🖐"
     )
 
     private fun iconView(name: String, sp: Float, color: Int = Color.WHITE) = TextView(this).apply {
@@ -246,6 +248,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var downTime = 0L
     private var curX = -1f
     private var curY = -1f
+    private val gains = listOf(1f, 1.5f, 2f)            // pointer sensitivity: normal, medium, high
+    private val gainNames = listOf("عادية", "متوسطة", "عالية")
+    private var gainIdx = 1
+    private var miniHand = true                          // small hand drawing in the corner
+
+    private fun cycleGain() {
+        gainIdx = (gainIdx + 1) % gains.size
+        prefs.edit().putInt("hand_gain", gainIdx).apply()
+        hint("حساسية المؤشر: ${gainNames[gainIdx]}")
+    }
+
+    private fun toggleMiniHand() {
+        miniHand = !miniHand
+        prefs.edit().putBoolean("hand_mini", miniHand).apply()
+        hint(if (miniHand) "اليد صغيرة في الزاوية" else "اليد بحجمها الكامل")
+    }
 
     private fun toggleHands() {
         if (handOn) { stopHands(); return }
@@ -289,14 +307,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         for (i in 0 until 21) { pts[i * 2] = lm[i].x() * iw * k + ox; pts[i * 2 + 1] = lm[i].y() * ih * k + oy }
         fun d(a: Int, b: Int) = hypot(pts[a * 2] - pts[b * 2], pts[a * 2 + 1] - pts[b * 2 + 1])
         val ratio = d(4, 8) / maxOf(d(0, 9), 1f)                  // thumb–index gap relative to hand size
-        val rx = (pts[4 * 2] + pts[8 * 2]) / 2; val ry = (pts[4 * 2 + 1] + pts[8 * 2 + 1]) / 2   // between thumb tip and index tip
+        // pointer: between thumb tip and index tip, pushed away from the centre so small moves reach the edges
+        val g = gains[gainIdx]
+        val rx = (w / 2 + ((pts[4 * 2] + pts[8 * 2]) / 2 - w / 2) * g).coerceIn(0f, w - 1)
+        val ry = (h / 2 + ((pts[4 * 2 + 1] + pts[8 * 2 + 1]) / 2 - h / 2) * g).coerceIn(0f, h - 1)
         if (curX < 0) { curX = rx; curY = ry } else { curX += (rx - curX) * 0.45f; curY += (ry - curY) * 0.45f }
         when {
             !pinching && ratio < 0.28f -> { pinching = true; downTime = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN) }
             pinching && ratio > 0.42f -> endPinch()
             pinching -> touch(MotionEvent.ACTION_MOVE)
         }
-        handOverlay.show(pts, curX, curY, pinching)
+        handOverlay.show(pts, curX, curY, pinching, miniHand)
     }
 
     private fun endPinch() {
@@ -522,6 +543,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             addDock(this, "arrow_upward", "أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } }
             addDock(this, "arrow_downward", "أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } }
             addDock(this, "center_focus_strong", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
+            addDock(this, "speed", "حساسية") { cycleGain() }
+            addDock(this, "picture_in_picture", "يد صغيرة") { toggleMiniHand() }
         }
         val main = LinearLayout(this)
         addDock(main, "apps", "تطبيقات") { showApps() }

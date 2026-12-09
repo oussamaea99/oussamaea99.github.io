@@ -11,6 +11,13 @@ class HandOverlay(c: Context) : View(c) {
     private var cx = 0f
     private var cy = 0f
     private var pinch = false
+    private var mini = false
+    private val box = android.graphics.RectF()
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99101418.toInt() }
+    private val boxEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x33FFFFFF; style = Paint.Style.STROKE; strokeWidth = 2f
+    }
+    private val drawPts = FloatArray(42)
 
     private val bone = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x99FFFFFF.toInt(); strokeWidth = 5f; strokeCap = Paint.Cap.ROUND
@@ -24,8 +31,8 @@ class HandOverlay(c: Context) : View(c) {
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAA5AA9FF.toInt() }
 
-    fun show(points: FloatArray, x: Float, y: Float, pinching: Boolean) {
-        pts = points; cx = x; cy = y; pinch = pinching
+    fun show(points: FloatArray, x: Float, y: Float, pinching: Boolean, small: Boolean) {
+        pts = points; cx = x; cy = y; pinch = pinching; mini = small
         invalidate()
     }
 
@@ -36,7 +43,27 @@ class HandOverlay(c: Context) : View(c) {
     }
 
     override fun onDraw(c: Canvas) {
-        val p = pts ?: return
+        val src = pts ?: return
+        val p = if (!mini) src else {
+            // fit the hand into a small glass box in the top corner
+            var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            for (i in 0 until 21) {
+                minX = minOf(minX, src[i * 2]); maxX = maxOf(maxX, src[i * 2])
+                minY = minOf(minY, src[i * 2 + 1]); maxY = maxOf(maxY, src[i * 2 + 1])
+            }
+            val size = 240f; val pad = 24f
+            box.set(36f, 220f, 36f + size + pad * 2, 220f + size + pad * 2)
+            c.drawRoundRect(box, 36f, 36f, boxPaint)
+            c.drawRoundRect(box, 36f, 36f, boxEdge)
+            val k = size / maxOf(maxX - minX, maxY - minY, 1f)
+            val ox = box.left + pad + (size - (maxX - minX) * k) / 2
+            val oy = box.top + pad + (size - (maxY - minY) * k) / 2
+            for (i in 0 until 21) {
+                drawPts[i * 2] = ox + (src[i * 2] - minX) * k
+                drawPts[i * 2 + 1] = oy + (src[i * 2 + 1] - minY) * k
+            }
+            drawPts
+        }
         for (i in BONES.indices step 2) {
             val a = BONES[i] * 2; val b = BONES[i + 1] * 2
             c.drawLine(p[a], p[a + 1], p[b], p[b + 1], bone)
