@@ -195,11 +195,14 @@ function listen() {
     // the phone's saved copy can be empty for a moment: wait for the server before showing "nothing"
     if (s.empty && s.metadata?.fromCache) return;
     const my = ++seq;
-    const docs = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    // order and show by the time the server received each message (st); a message still on its way
+    // gets the server's estimate. Old messages without st keep their phone time.
+    const docs = s.docs.map(d => { const v = d.data({ serverTimestamps: 'estimate' }); return { id: d.id, ...v, at: v.st?.toMillis?.() ?? v.t }; })
+      .sort((a, b) => a.at - b.at);
     if (!s.metadata?.fromCache) fixOldTimes(docs);
     await Promise.all(docs.filter(d => !plain.has(d.id)).map(async d => plain.set(d.id, await unseal(d.box))));
     if (my !== seq) return;
-    const out = docs.map(d => ({ id: d.id, from: d.from, t: d.t, react: d.react || {}, ...plain.get(d.id) }));
+    const out = docs.map(d => ({ id: d.id, from: d.from, t: d.at, react: d.react || {}, ...plain.get(d.id) }));
     const fresh = out.filter(m => m.from !== uid && m.t > lastNotified);
     msgs = out;
     render();
@@ -519,7 +522,7 @@ const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(
 async function send(obj) {
   const t = srvNow();
   if (replyTo) { obj.reply = replyTo; setReply(null); }
-  try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, tf: true, box: await seal(obj) }); }
+  try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, st: fs.serverTimestamp(), tf: true, box: await seal(obj) }); }
   catch (e) { return alert('ما تصيفطاتش: ' + (e.code || e.message)); }
   pushOther();
 }
