@@ -1,6 +1,6 @@
 // قلبين — a private two-person chat. Messages are encrypted on the phone with a key made from the
 // shared secret code, so the database only ever stores scrambled text.
-import { FIREBASE_CONFIG } from './config.js';
+import { FIREBASE_CONFIG, PUSH_URL, VAPID_PUBLIC } from './config.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const $ = id => document.getElementById(id);
@@ -84,6 +84,7 @@ async function enter(code, name, fresh = false) {
   localStorage.code = code; localStorage.name = name;
   show('chat');
   listen();
+  subscribePush();
 }
 
 // ---------------- live updates ----------------
@@ -138,8 +139,12 @@ function when(t) {
   return d.toLocaleDateString('ar-MA', { day: 'numeric', month: 'long' }) + ' ' + hm;
 }
 
-function ping() { if (!document.hidden && roomRef) fs.updateDoc(roomRef, { ['seen.' + uid]: Date.now() }).catch(() => {}); }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); markRead(); } });
+function ping() { if (!document.hidden && roomRef) fs.updateDoc(roomRef, { ['seen.' + uid]: Date.now(), ['away.' + uid]: false }).catch(() => {}); }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { ping(); markRead(); }
+  else if (roomRef) fs.updateDoc(roomRef, { ['away.' + uid]: true }).catch(() => {});
+});
+addEventListener('pagehide', () => { if (roomRef) fs.updateDoc(roomRef, { ['away.' + uid]: true }).catch(() => {}); });
 
 let readTimer;
 function markRead() {
@@ -233,7 +238,39 @@ const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(
 async function send(obj) {
   const t = Date.now();
   try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, box: await seal(obj) }); }
-  catch (e) { alert('ما تصيفطاتش: ' + (e.code || e.message)); }
+  catch (e) { return alert('ما تصيفطاتش: ' + (e.code || e.message)); }
+  pushOther();
+}
+
+// ---------------- push (notifications while the app is closed) ----------------
+// Each phone saves its push address in the room (members only). After sending, we ask our small
+// Cloudflare relay to wake the other phone. The push carries no text at all.
+async function subscribePush() {
+  if (!PUSH_URL || !VAPID_PUBLIC || window.Notification?.permission !== 'granted' || !('PushManager' in window)) return false;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({
+      userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+    });
+    await fs.setDoc(fs.doc(roomRef, 'push', uid), { endpoint: sub.endpoint, t: Date.now() });
+    return true;
+  } catch (e) { console.warn('push', e); return false; }
+}
+let pushTimer = 0;
+async function pushOther() {
+  const o = other();
+  if (!PUSH_URL || !o) return;
+  // she has the chat open right now: no need to buzz her phone
+  if (room.away?.[o] === false && Date.now() - (room.seen?.[o] || 0) < 70000) return;
+  if (Date.now() - pushTimer < 3000) return;  // one buzz for a burst of messages
+  pushTimer = Date.now();
+  try {
+    const d = await fs.getDoc(fs.doc(roomRef, 'push', o));
+    if (!d.exists()) return;
+    const r = await fetch(PUSH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: d.data().endpoint }) });
+    const code = await r.text();
+    if (code === '404' || code === '410') fs.deleteDoc(d.ref).catch(() => {});
+  } catch (e) { console.warn('push', e); }
 }
 
 const msg = $('msg');
@@ -357,7 +394,8 @@ $('saveSet').onclick = async () => {
 $('notifBtn').onclick = async () => {
   if (!('Notification' in window)) return alert('فآيفون: زيد التطبيق للشاشة الرئيسية أولاً (مشاركة ← إضافة إلى الشاشة الرئيسية)، ومن بعد حلّو من تمّ');
   const p = await Notification.requestPermission();
-  alert(p === 'granted' ? 'تفعّلات 🔔' : 'ما تفعّلاتش');
+  if (p !== 'granted') return alert('ما تفعّلاتش. خاصك تقبل الإشعارات من إعدادات التيليفون');
+  alert(await subscribePush() ? 'تفعّلات 🔔 غادي يوصلوك الإشعارات حتى والتطبيق مسدود' : 'تفعّلات 🔔 (غير والتطبيق محلول)');
 };
 $('resetBtn').onclick = async () => {
   if (!confirm('غادي يتحيّد الجهاز الآخر، وتقدر هي تدخل من جديد بالجوال الجديد بنفس الرمز. متأكد؟')) return;

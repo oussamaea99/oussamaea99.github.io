@@ -6,3 +6,7 @@ export const FIREBASE_CONFIG = {
   messagingSenderId: "329068319433",
   appId: "1:329068319433:web:f1c6e25ef1c4ac85227318"
 };
+
+// Push relay (Cloudflare Worker) and its public VAPID key. The private key lives only in Cloudflare.
+export const PUSH_URL = "https://qalbayn-push.ussama-elayadi.workers.dev";
+export const VAPID_PUBLIC = "BLRnOLvrDbJoiDlmpOkJwar6va2UrcLSV6yLmtKqnQNto1xIck5SuPeMOqHS8KP7MuB9_j6voY1LmYc_UnRM81Q";
