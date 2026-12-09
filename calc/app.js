@@ -9,7 +9,23 @@ const show = id => document.querySelectorAll('.page').forEach(p => p.classList.t
 
 let fs, auth, db, uid, rid, key, roomRef, room = {}, msgs = [], lastNotified = Date.now();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Updates arrive by themselves: the app checks for a new version whenever it comes back on screen
+// (and every 20 minutes). On the calculator it switches at once; inside the chat it waits until you
+// leave the chat, then the next opening already has the new version.
+let updateReady = false;
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    setInterval(check, 20 * 60000);
+  }).catch(() => {});
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return;
+    if (!roomRef) location.reload(); else updateReady = true;
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && updateReady) location.reload(); });
+}
 
 // ---------------- encryption ----------------
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
@@ -248,7 +264,7 @@ function bubble(m) {
   el.addEventListener('animationend', () => el.classList.remove('new'), { once: true });
   el.dataset.id = m.id; el.dataset.t = m.t;
   if (m.kind === 'img') {
-    const img = new Image(); img.src = m.data; img.onclick = () => { $('viewImg').src = m.data; $('viewer').classList.add('on'); };
+    const img = new Image(); img.src = m.data; img.onclick = () => { if (pressed) return; $('viewImg').src = m.data; $('viewer').classList.add('on'); };
     img.onload = () => { const l = $('list'); if (l.scrollHeight - l.scrollTop - l.clientHeight < 400) l.scrollTop = l.scrollHeight; };
     el.appendChild(img);
   } else if (m.kind === 'voice') {
@@ -259,6 +275,13 @@ function bubble(m) {
   } else if (m.kind === 'heart') {
     el.textContent = '💗';
   } else el.appendChild(document.createTextNode(m.text || ''));
+  if (m.reply) {
+    const q = document.createElement('div'); q.className = 'quote';
+    const b = document.createElement('b'); b.textContent = m.reply.from === uid ? 'أنت' : otherName();
+    q.append(b, document.createTextNode(m.reply.p || ''));
+    q.onclick = e => { e.stopPropagation(); jump(m.reply.id); };
+    el.prepend(q);
+  }
   if (m.kind !== 'heart') {
     const meta = document.createElement('div'); meta.className = 'meta';
     meta.innerHTML = `<span>${new Date(m.t).toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' })}</span>`
@@ -270,12 +293,123 @@ function bubble(m) {
   // double tap: ❤️ on the message
   let lastTap = 0;
   el.addEventListener('click', () => {
+    if (pressed) return;
     const now = Date.now();
     if (now - lastTap < 320) toggleReact(m);
     lastTap = now;
   });
+  gestures(el, m);
   return el;
 }
+
+// ---------------- reply, long-press menu, delete ----------------
+let replyTo = null, pressed = false, actMsg = null;
+const preview = m => m.kind === 'img' ? '📷 صورة' : m.kind === 'voice' ? '🎙 رسالة صوتية' : m.kind === 'sticker' ? (m.e ? m.e + ' ' + (m.l || '') : '🎨 ستيكر')
+  : m.kind === 'heart' ? '💗' : (m.text || '').slice(0, 90);
+function setReply(m) {
+  replyTo = m ? { id: m.id, from: m.from, p: preview(m) } : null;
+  $('replyBar').classList.toggle('on', !!m);
+  if (m) { $('rbWho').textContent = m.from === uid ? 'أنت' : otherName(); $('rbText').textContent = preview(m); msg.focus(); }
+}
+$('rbX').onclick = () => setReply(null);
+// swipe right on a message to answer it; hold it for the menu
+function gestures(el, m) {
+  let x0, y0, dx = 0, dragging = false, holdT;
+  el.addEventListener('pointerdown', e => {
+    x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false; pressed = false;
+    holdT = setTimeout(() => { pressed = true; navigator.vibrate?.(25); openAct(m); }, 520);
+  });
+  el.addEventListener('pointermove', e => {
+    if (x0 == null) return;
+    const ddx = e.clientX - x0, ddy = e.clientY - y0;
+    if (Math.abs(ddx) > 8 || Math.abs(ddy) > 8) clearTimeout(holdT);
+    if (!dragging && ddx > 12 && Math.abs(ddx) > Math.abs(ddy) * 1.5) { dragging = true; el.classList.add('swiping'); el.setPointerCapture?.(e.pointerId); }
+    if (dragging) { dx = Math.max(0, Math.min(ddx, 80)); el.style.transform = `translateX(${dx}px)`; }
+  });
+  const end = () => {
+    clearTimeout(holdT);
+    if (dragging) {
+      el.classList.remove('swiping'); el.classList.add('back'); el.style.transform = '';
+      setTimeout(() => el.classList.remove('back'), 220);
+      if (dx > 55) { navigator.vibrate?.(15); setReply(m); }
+    }
+    x0 = null; dragging = false;
+    setTimeout(() => { pressed = false; }, 50);
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+function openAct(m) {
+  actMsg = m;
+  $('act').querySelector('[data-a="copy"]').style.display = m.kind === 'text' || !m.kind ? '' : 'none';
+  $('act').querySelector('[data-a="del"]').style.display = m.from === uid ? '' : 'none';
+  $('act').classList.add('on');
+}
+$('act').onclick = async e => {
+  const a = e.target.closest('button')?.dataset.a, m = actMsg;
+  $('act').classList.remove('on');
+  if (!a || !m) return;
+  if (a === 'reply') setReply(m);
+  if (a === 'copy') navigator.clipboard?.writeText(m.text || '').catch(() => {});
+  if (a === 'del' && confirm('نمسح هاد الميساج عند بجوج؟')) {
+    await fs.deleteDoc(fs.doc(roomRef, 'msgs', m.id)).catch(err => alert('ما تمسحش: ' + err.code));
+    plain.delete(m.id);
+  }
+};
+function jump(id) {
+  const el = document.querySelector(`#list .m[data-id="${id}"]`);
+  if (!el) return alert('هاد الميساج قديم بزاف ولا تمسح');
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+}
+
+// ---------------- search ----------------
+let hits = [], hitI = -1;
+$('searchBtn').onclick = () => { $('searchBar').classList.add('on'); $('searchIn').focus(); };
+$('searchX').onclick = () => { $('searchBar').classList.remove('on'); $('searchIn').value = ''; hits = []; $('searchCount').textContent = ''; clearMarks(); };
+$('searchIn').oninput = () => {
+  const q = $('searchIn').value.trim().toLowerCase();
+  hits = q.length < 2 ? [] : msgs.filter(m => (m.text || m.l || '').toLowerCase().includes(q)).map(m => m.id);
+  hitI = hits.length - 1;
+  showHit();
+};
+$('searchIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('searchUp').click(); } };
+$('searchUp').onclick = () => { if (hits.length) { hitI = (hitI - 1 + hits.length) % hits.length; showHit(); } };
+$('searchDown').onclick = () => { if (hits.length) { hitI = (hitI + 1) % hits.length; showHit(); } };
+function clearMarks() { document.querySelectorAll('#list mark').forEach(k => k.replaceWith(k.textContent)); }
+function showHit() {
+  clearMarks();
+  const q = $('searchIn').value.trim();
+  $('searchCount').textContent = q.length < 2 ? '' : hits.length ? `${hitI + 1}/${hits.length}` : '0';
+  if (!hits.length) return;
+  const el = document.querySelector(`#list .m[data-id="${hits[hitI]}"]`);
+  if (!el) return;
+  // highlight the words inside the text of that message
+  for (const n of [...el.childNodes]) {
+    if (n.nodeType !== 3) continue;
+    const i = n.textContent.toLowerCase().indexOf(q.toLowerCase());
+    if (i < 0) continue;
+    const mk = document.createElement('mark'); const mid = n.splitText(i); mid.splitText(q.length);
+    mk.textContent = mid.textContent; mid.replaceWith(mk);
+  }
+  jump(hits[hitI]);
+}
+
+// ---------------- theme ----------------
+const THEMES = { auto: 'تلقائي', light: 'فاتح', dark: 'غامق' };
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = localStorage.theme || 'auto';
+  document.body.classList.toggle('dark', t === 'dark' || (t === 'auto' && darkMQ.matches));
+  $('themeBtn').textContent = '🌓 الثيم: ' + THEMES[t];
+}
+darkMQ.addEventListener?.('change', applyTheme);
+$('themeBtn').onclick = () => {
+  const order = ['auto', 'light', 'dark'];
+  localStorage.theme = order[(order.indexOf(localStorage.theme || 'auto') + 1) % 3];
+  applyTheme();
+};
+applyTheme();
 
 function renderTicks() {
   const theirRead = room.read?.[other()] || 0;
@@ -307,6 +441,7 @@ const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(
 // ---------------- sending ----------------
 async function send(obj) {
   const t = Date.now();
+  if (replyTo) { obj.reply = replyTo; setReply(null); }
   try { await fs.addDoc(fs.collection(roomRef, 'msgs'), { from: uid, t, box: await seal(obj) }); }
   catch (e) { return alert('ما تصيفطاتش: ' + (e.code || e.message)); }
   pushOther();

@@ -38,12 +38,21 @@
       <div id="otherName">…</div>
       <div id="status" class="status"></div>
     </div>
+    <button id="searchBtn" class="icon" title="بحث">🔍</button>
     <button id="missBtn" class="icon" title="توحشتك">💌</button>
     <button id="menuBtn" class="icon" title="الإعدادات">⋮</button>
   </header>
+  <div id="searchBar" class="searchbar">
+    <input id="searchIn" placeholder="قلّب فالمحادثة…" autocomplete="off">
+    <span id="searchCount"></span>
+    <button id="searchUp" class="icon" title="الأقدم">▲</button>
+    <button id="searchDown" class="icon" title="الأحدث">▼</button>
+    <button id="searchX" class="icon">✕</button>
+  </div>
   <div id="days" class="days"></div>
   <main id="list"></main>
   <div id="typing" class="typing"><span></span><span></span><span></span></div>
+  <div id="replyBar" class="replybar"><div class="rb-in"><b id="rbWho"></b><span id="rbText"></span></div><button id="rbX" class="icon">✕</button></div>
   <footer>
     <button id="stkBtn" class="icon" title="ستيكرز">😊</button>
     <button id="photoBtn" class="icon">📷</button>
@@ -66,6 +75,7 @@
     <label>سميتك<input id="setName" maxlength="30"></label>
     <label>نهار بدينا 💕<input id="setStart" type="date"></label>
     <button id="saveSet" class="main">حفظ</button>
+    <button id="themeBtn">🌓 الثيم: تلقائي</button>
     <button id="avatarBtn">🖼 بدّل صورة البروفايل</button>
     <input id="avatarIn" type="file" accept="image/*" hidden>
     <button id="notifBtn">🔔 تفعيل الإشعارات</button>
@@ -74,6 +84,12 @@
     <button id="closeSet">رجوع</button>
   </div>
 </div>
+
+<div id="act" class="act"><div class="act-card">
+  <button data-a="reply">↩️ رد</button>
+  <button data-a="copy">📋 نسخ</button>
+  <button data-a="del" class="danger">🗑 مسح عند بجوج</button>
+</div></div>
 
 <div id="viewer" class="viewer"><img id="viewImg"></div>
 
