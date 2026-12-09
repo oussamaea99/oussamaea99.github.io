@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         var tall = true
         val h get() = if (tall) tallH else wideH
         val totalH get() = h + chromeH
-        lateinit var card: LinearLayout
+        lateinit var card: CurveCard
         lateinit var grip: View
         lateinit var shapeIcon: TextView
     }
@@ -175,6 +175,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         gainIdx = prefs.getInt("hand_gain", 1).coerceIn(0, gains.size - 1)
         miniHand = prefs.getBoolean("hand_mini", true)
+        curvedOn = CurveCard.isSupported && prefs.getBoolean("curved", true)
         val items = Env.items(this)
         val last = prefs.getString("env_label", null)
         val saved = last?.removePrefix("ph:")?.let { File(filesDir, "ph_$it.jpg") }
@@ -207,7 +208,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         try { Typeface.createFromAsset(assets, "fonts/icons.otf") } catch (e: Exception) { null }
     }
     private val emoji = mapOf(
-        "apps" to "📱", "landscape" to "🌄", "add" to "➕", "lock" to "🔒", "lock_open" to "🔓",
+        "apps" to "📱", "panorama_horizontal" to "🖥", "landscape" to "🌄", "add" to "➕", "lock" to "🔒", "lock_open" to "🔓",
         "center_focus_strong" to "🎯", "tune" to "🎚", "expand_more" to "⌄", "expand_less" to "⌃",
         "zoom_in" to "🔍", "zoom_out" to "🔎", "arrow_upward" to "⬆", "arrow_downward" to "⬇",
         "arrow_back" to "‹", "refresh" to "⟳", "close" to "✕", "crop_portrait" to "▯",
@@ -252,6 +253,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val gainNames = listOf("عادية", "متوسطة", "عالية")
     private var gainIdx = 1
     private var miniHand = true                          // small hand drawing in the corner
+    private var curvedOn = CurveCard.isSupported         // screens bent like a curved monitor
+
+    private fun toggleCurved() {
+        if (!CurveCard.isSupported) { hint("الشاشات المقوّسة تحتاج أندرويد 13 أو أحدث"); return }
+        curvedOn = !curvedOn
+        prefs.edit().putBoolean("curved", curvedOn).apply()
+        for (s in screens) s.card.curved = curvedOn
+        hint(if (curvedOn) "الشاشات مقوّسة" else "الشاشات مسطّحة")
+    }
 
     private fun cycleGain() {
         gainIdx = (gainIdx + 1) % gains.size
@@ -368,9 +378,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         val panel = SelectFrame(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val card = LinearLayout(this).apply {
+        val card = CurveCard(this).apply {
             orientation = LinearLayout.VERTICAL
             clipToOutline = true                                 // web page gets the rounded corners too
+            amount = 0.10f
+            curved = curvedOn
         }
         val urlBox = EditText(this).apply {
             setSingleLine()
@@ -453,6 +465,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         s.panel.layoutParams = (s.panel.layoutParams as FrameLayout.LayoutParams).apply { height = s.totalH }
         setIcon(s.shapeIcon, if (s.tall) "crop_landscape" else "crop_portrait")
         if (!s.tall) s.worldW = maxOf(s.worldW, 1.6f)
+        s.card.amount = if (s.tall) 0.10f else 0.16f
     }
 
     private fun closeScreen(s: Screen) {
@@ -545,6 +558,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             addDock(this, "center_focus_strong", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
             addDock(this, "speed", "حساسية") { cycleGain() }
             addDock(this, "picture_in_picture", "يد صغيرة") { toggleMiniHand() }
+            addDock(this, "panorama_horizontal", "مقوّسة") { toggleCurved() }
         }
         val main = LinearLayout(this)
         addDock(main, "apps", "تطبيقات") { showApps() }
