@@ -27,6 +27,12 @@ jobs:
         run: |
           pip install --quiet pillow
           python3 ar-browser-app/tools/fetch_env_photos.py
+      - name: Fetch icon font (Material Icons, Apache 2.0)
+        run: |
+          mkdir -p ar-browser-app/app/src/main/assets/fonts
+          curl -fsSL -o ar-browser-app/app/src/main/assets/fonts/icons.otf \
+            "https://github.com/google/material-design-icons/raw/master/font/MaterialIconsRound-Regular.otf"
+          ls -l ar-browser-app/app/src/main/assets/fonts
       - name: Build APK
         run: gradle -p ar-browser-app assembleDebug --no-daemon
       - name: Publish APK as a download

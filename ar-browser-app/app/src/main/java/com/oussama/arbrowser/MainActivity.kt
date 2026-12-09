@@ -7,6 +7,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable.Orientation
 import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -62,6 +64,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val panelW = 1080              // a browser's own size in pixels, before scaling
     private val tallH = 1500               // tall screen suits phone versions of sites
     private val wideH = 820
+    private val chromeH = 150              // the strip under each window: close · grab bar · shape
     private val maxScreens = 4
 
     /** One floating browser. yaw: radians clockwise from the start direction; pitch: radians up. */
@@ -72,6 +75,10 @@ class MainActivity : Activity(), SensorEventListener {
         var mobileUA = ""
         var tall = true
         val h get() = if (tall) tallH else wideH
+        val totalH get() = h + chromeH
+        lateinit var card: LinearLayout
+        lateinit var grip: View
+        lateinit var shapeIcon: TextView
     }
 
     /** A site in the app menu. desktop: the site only works with a computer browser (e.g. WhatsApp Web). */
@@ -123,7 +130,6 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var root: FrameLayout
     private lateinit var gl: GLSurfaceView
     private lateinit var sky: SkyRenderer
-    private lateinit var lockBtn: Button
     private lateinit var sensors: SensorManager
 
     private val screens = mutableListOf<Screen>()
@@ -164,7 +170,7 @@ class MainActivity : Activity(), SensorEventListener {
         val saved = last?.removePrefix("ph:")?.let { File(filesDir, "ph_$it.jpg") }
         if (last != null && last.startsWith("ph:") && saved!!.exists()) Thread { decodeScaled(saved)?.let { sky.setBitmap(it) } }.start()
         else setEnv(items.find { it.label == last } ?: items.first(), announce = false)
-        Toast.makeText(this, "لف بالجوال حتى تشوف حولك. اسحب الشريط فوق الشاشة لتحريكها، و🔒 للكتابة براحة", Toast.LENGTH_LONG).show()
+        root.post { hint("لف بالجوال حتى تشوف حولك • اسحب الشريط تحت الشاشة لتحريكها", long = true) }
     }
 
     // Screens are created once the first rotation reading arrives, so they open in front of you.
@@ -184,106 +190,186 @@ class MainActivity : Activity(), SensorEventListener {
         prefs.edit().putString("urls", screens.joinToString("\n") { it.web.url ?: "" }).apply()
     }
 
+    // ---------------- look & feel ----------------
+
+    /** Material Icons font (downloaded at build time); null means fall back to emoji. */
+    private val iconFont: Typeface? by lazy {
+        try { Typeface.createFromAsset(assets, "fonts/icons.otf") } catch (e: Exception) { null }
+    }
+    private val emoji = mapOf(
+        "apps" to "📱", "landscape" to "🌄", "add" to "➕", "lock" to "🔒", "lock_open" to "🔓",
+        "center_focus_strong" to "🎯", "tune" to "🎚", "expand_more" to "⌄", "expand_less" to "⌃",
+        "zoom_in" to "🔍", "zoom_out" to "🔎", "arrow_upward" to "⬆", "arrow_downward" to "⬇",
+        "arrow_back" to "‹", "refresh" to "⟳", "close" to "✕", "crop_portrait" to "▯",
+        "crop_landscape" to "▭", "public" to "🌐", "image" to "🖼"
+    )
+
+    private fun iconView(name: String, sp: Float, color: Int = Color.WHITE) = TextView(this).apply {
+        val f = iconFont
+        if (f != null) { typeface = f; text = name } else text = emoji[name] ?: name
+        textSize = sp
+        setTextColor(color)
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+    }
+
+    private fun setIcon(v: TextView, name: String) {
+        v.text = if (iconFont != null) name else emoji[name] ?: name
+    }
+
+    private fun glass(radius: Float, fill: Int = 0xB80E1116.toInt(), edge: Int = 0x33FFFFFF) = GradientDrawable().apply {
+        setColor(fill); cornerRadius = radius; setStroke(2, edge)
+    }
+
+    /** Round glass button with one icon. */
+    private fun circleButton(name: String, size: Int, action: () -> Unit) = iconView(name, 20f).apply {
+        background = glass(size / 2f)
+        layoutParams = LinearLayout.LayoutParams(size, size)
+        setOnClickListener { action() }
+    }
+
+    private var hintView: TextView? = null
+
+    /** Small glass message at the top of the screen (instead of Android's toast). */
+    private fun hint(text: String, long: Boolean = false) {
+        val v = hintView ?: TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(44, 26, 44, 26)
+            background = glass(60f)
+            translationZ = 2000f
+            root.addView(this, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = 110; leftMargin = 40; rightMargin = 40
+            })
+            hintView = this
+        }
+        v.text = text
+        v.animate().cancel()
+        v.alpha = 0f; v.translationY = -30f
+        v.animate().alpha(1f).translationY(0f).setDuration(220).withEndAction {
+            v.animate().alpha(0f).setStartDelay(if (long) 4200 else 1800).setDuration(400).start()
+        }.start()
+    }
+
     // ---------------- one browser screen ----------------
 
     @SuppressLint("ClickableViewAccessibility")
     private fun addScreen(url: String, yaw: Float, pitch: Float): Screen? {
         if (screens.size >= maxScreens) {
-            Toast.makeText(this, "الحد الأقصى $maxScreens شاشات", Toast.LENGTH_SHORT).show()
+            hint("الحد الأقصى $maxScreens شاشات")
             return null
         }
-        val panel = SelectFrame(this).apply { setPadding(10, 0, 10, 10) }
+        val panel = SelectFrame(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        // grab bar: drag to move the screen around you; ✕ closes it
-        val handle = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val grip = TextView(this).apply {
-            text = "⠿  اسحب من هنا"
-            textSize = 15f
-            setTextColor(0xFFB8C2CC.toInt())
-            gravity = Gravity.CENTER
-        }
-        handle.addView(grip, LinearLayout.LayoutParams(0, 110, 1f))
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipToOutline = true                                 // web page gets the rounded corners too
         }
         val urlBox = EditText(this).apply {
             setSingleLine()
             textSize = 14f
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            hint = "اكتب رابط أو كلمة بحث"
+            setHintTextColor(0x99FFFFFF.toInt())
+            hint = "ابحث أو اكتب رابط"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             textDirection = View.TEXT_DIRECTION_LTR
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(0x26FFFFFF); cornerRadius = 48f }
+            setPadding(36, 0, 36, 0)
         }
         val web = WebView(this)
         val s = Screen(panel, web, urlBox, yaw, pitch)
+        s.card = card
 
-        handle.addView(smallButton("▭") { toggleShape(s) }.also { shapeBtn -> s.panel.tag = shapeBtn })
-        handle.addView(smallButton("✕") { closeScreen(s) })
-        bar.addView(smallButton("‹") { if (web.canGoBack()) web.goBack() })
-        bar.addView(urlBox, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(smallButton("⟳") { web.reload() })
+        // address bar inside the window
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(18, 18, 18, 14)
+        }
+        bar.addView(iconView("arrow_back", 22f).apply { setOnClickListener { if (web.canGoBack()) web.goBack() } }, LinearLayout.LayoutParams(96, 96))
+        bar.addView(urlBox, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(10, 0, 10, 0) })
+        bar.addView(iconView("refresh", 22f).apply { setOnClickListener { web.reload() } }, LinearLayout.LayoutParams(96, 96))
         urlBox.setOnEditorActionListener { _, _, _ -> go(s, urlBox.text.toString()); true }
+        card.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        setupWeb(s)
+        card.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // under the window: close · grab bar · shape (like a headset's window controls)
+        val chrome = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        chrome.addView(circleButton("close", 104) { closeScreen(s) })
+        val gripArea = FrameLayout(this)
+        val pill = View(this).apply { background = GradientDrawable().apply { setColor(0xB3FFFFFF.toInt()); cornerRadius = 20f } }
+        gripArea.addView(pill, FrameLayout.LayoutParams(320, 30, Gravity.CENTER))
+        chrome.addView(gripArea, LinearLayout.LayoutParams(440, chromeH))
+        s.grip = pill
+        val shape = circleButton("crop_landscape", 104) { toggleShape(s) }
+        s.shapeIcon = shape
+        chrome.addView(shape)
 
         var lastX = 0f; var lastY = 0f
-        grip.setOnTouchListener { _, e ->
+        gripArea.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { lastX = e.rawX; lastY = e.rawY; select(s) }
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = e.rawX; lastY = e.rawY; select(s)
+                    pill.animate().scaleX(1.15f).scaleY(1.4f).setDuration(120).start()
+                }
                 MotionEvent.ACTION_MOVE -> if (!locked) {
                     val f = focal()
                     s.yaw += (e.rawX - lastX) / f                 // pixels → angle near the centre of view
                     s.pitch = (s.pitch - (e.rawY - lastY) / f).coerceIn(-1.2f, 1.2f)
                     lastX = e.rawX; lastY = e.rawY
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pill.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
             }
             true
         }
 
-        col.addView(handle, LinearLayout.LayoutParams(-1, -2))
-        col.addView(bar, LinearLayout.LayoutParams(-1, -2))
-        setupWeb(s)
-        col.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(card, LinearLayout.LayoutParams(-1, s.h))
+        col.addView(chrome, LinearLayout.LayoutParams(-1, chromeH))
         panel.addView(col, FrameLayout.LayoutParams(-1, -1))
         panel.onTouchStart = { select(s) }
 
-        root.addView(panel, root.childCount - 1, FrameLayout.LayoutParams(panelW, s.h, Gravity.TOP or Gravity.START))
+        root.addView(panel, root.childCount - 1, FrameLayout.LayoutParams(panelW, s.totalH, Gravity.TOP or Gravity.START))
         screens.add(s)
         web.loadUrl(url)
         select(s)
+        panel.alpha = 0f
+        panel.animate().alpha(1f).setDuration(400).start()
         return s
     }
 
     /** Switch a screen between tall and wide; keep its width in the world the same. */
     private fun toggleShape(s: Screen) {
         s.tall = !s.tall
-        s.panel.layoutParams = (s.panel.layoutParams as FrameLayout.LayoutParams).apply { height = s.h }
-        (s.panel.tag as? Button)?.text = if (s.tall) "▭" else "▯"
+        s.card.layoutParams = (s.card.layoutParams as LinearLayout.LayoutParams).apply { height = s.h }
+        s.panel.layoutParams = (s.panel.layoutParams as FrameLayout.LayoutParams).apply { height = s.totalH }
+        setIcon(s.shapeIcon, if (s.tall) "crop_landscape" else "crop_portrait")
         if (!s.tall) s.worldW = maxOf(s.worldW, 1.6f)
     }
 
     private fun closeScreen(s: Screen) {
         if (locked && s == selected) toggleLock()
-        root.removeView(s.panel)
-        s.web.destroy()
         screens.remove(s)
         select(screens.lastOrNull())
         saveScreens()
+        s.panel.animate().alpha(0f).setDuration(200).withEndAction {
+            root.removeView(s.panel)
+            s.web.destroy()
+        }.start()
     }
 
     private fun select(s: Screen?) {
         selected = s
         for (x in screens) {
-            x.panel.background = GradientDrawable().apply {
-                setColor(0xFF15191E.toInt())
-                cornerRadius = 28f
-                setStroke(6, if (x == s) 0xFFFF6A3D.toInt() else 0xFF3A4552.toInt())
+            val on = x == s
+            x.card.background = GradientDrawable().apply {
+                setColor(0xF0101317.toInt())
+                cornerRadius = 46f
+                setStroke(if (on) 5 else 2, if (on) 0xE6FFFFFF.toInt() else 0x40FFFFFF)
             }
+            x.grip.alpha = if (on) 1f else 0.45f
         }
     }
 
@@ -334,55 +420,67 @@ class MainActivity : Activity(), SensorEventListener {
 
     private lateinit var controls: View
     private lateinit var showControlsBtn: View
+    private lateinit var tuneRow: View
+    private lateinit var lockIcon: TextView
 
     private fun buildControls(): View {
         val holder = FrameLayout(this)
-        val box = LinearLayout(this).apply {
+        val dock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(10, 10, 10, 30)
-            setBackgroundColor(0x99000000.toInt())
+            setPadding(14, 14, 14, 14)
+            background = glass(70f)
         }
-        lockBtn = toolButton("🔒", "تثبيت") { toggleLock() }
-        box.addView(equalRow(listOf(
-            toolButton("📱", "تطبيقات") { showApps() },
-            toolButton("🌄", "بيئات") { showEnvs() },
-            toolButton("➕", "شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) },
-            lockBtn,
-            toolButton("🎯", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
-        )))
-        box.addView(equalRow(listOf(
-            toolButton("🔍", "كبّر") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } },
-            toolButton("🔎", "صغّر") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } },
-            toolButton("⬆️", "أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } },
-            toolButton("⬇️", "أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } },
-            toolButton("⌄", "إخفاء") { setControlsVisible(false) }
-        )))
-        controls = box
-        showControlsBtn = toolButton("⌃", "الأزرار") { setControlsVisible(true) }.apply { visibility = View.GONE }
-        holder.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        holder.addView(showControlsBtn, FrameLayout.LayoutParams(220, 150, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 40 })
+        tuneRow = LinearLayout(this).apply {
+            visibility = View.GONE
+            addDock(this, "zoom_in", "كبّر") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } }
+            addDock(this, "zoom_out", "صغّر") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } }
+            addDock(this, "arrow_upward", "أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } }
+            addDock(this, "arrow_downward", "أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } }
+        }
+        val main = LinearLayout(this)
+        addDock(main, "apps", "تطبيقات") { showApps() }
+        addDock(main, "landscape", "بيئات") { showEnvs() }
+        addDock(main, "add", "شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) }
+        lockIcon = addDock(main, "lock", "تثبيت") { toggleLock() }
+        addDock(main, "center_focus_strong", "قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
+        addDock(main, "tune", "تحكم") { tuneRow.visibility = if (tuneRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+        addDock(main, "expand_more", "إخفاء") { setControlsVisible(false) }
+        dock.addView(tuneRow, LinearLayout.LayoutParams(-1, -2))
+        dock.addView(main, LinearLayout.LayoutParams(-1, -2))
+        controls = dock
+        showControlsBtn = circleButton("expand_less", 120) { setControlsVisible(true) }.apply { visibility = View.GONE }
+        holder.addView(dock, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(24, 0, 24, 44) })
+        holder.addView(showControlsBtn, FrameLayout.LayoutParams(120, 120, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 50 })
         return holder
     }
 
+    /** Adds one icon + label button to a dock row; returns the icon so it can be changed later. */
+    private fun addDock(row: LinearLayout, icon: String, label: String, action: () -> Unit): TextView {
+        val ic = iconView(icon, 24f)
+        val cellView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, 14, 0, 12)
+            background = GradientDrawable().apply { cornerRadius = 40f; setColor(0x00000000) }
+            setOnClickListener {
+                animate().scaleX(0.9f).scaleY(0.9f).setDuration(70).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(110).start() }.start()
+                action()
+            }
+            addView(ic, LinearLayout.LayoutParams(-2, 70))
+            addView(TextView(this@MainActivity).apply {
+                text = label; textSize = 10.5f; setTextColor(0xD9FFFFFF.toInt()); gravity = Gravity.CENTER; maxLines = 1
+            })
+        }
+        row.addView(cellView, LinearLayout.LayoutParams(0, -2, 1f))
+        return ic
+    }
+
     private fun setControlsVisible(on: Boolean) {
-        controls.visibility = if (on) View.VISIBLE else View.GONE
-        showControlsBtn.visibility = if (on) View.GONE else View.VISIBLE
-    }
-
-    private fun equalRow(items: List<View>) = LinearLayout(this).apply {
-        items.forEach { addView(it, LinearLayout.LayoutParams(0, 150, 1f).apply { setMargins(6, 6, 6, 6) }) }
-    }
-
-    private fun toolButton(icon: String, label: String, action: () -> Unit) = Button(this).apply {
-        text = "$icon\n$label"
-        isAllCaps = false
-        textSize = 12f
-        setLineSpacing(0f, 0.9f)
-        setTextColor(Color.WHITE)
-        setPadding(0, 0, 0, 0)
-        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        background = GradientDrawable().apply { setColor(0xCC1E2630.toInt()); cornerRadius = 24f }
-        setOnClickListener { action() }
+        val show = if (on) controls else showControlsBtn
+        val hide = if (on) showControlsBtn else controls
+        hide.animate().alpha(0f).setDuration(160).withEndAction { hide.visibility = View.GONE }.start()
+        show.alpha = 0f; show.visibility = View.VISIBLE
+        show.animate().alpha(1f).setDuration(220).start()
     }
 
     private fun openApp(a: App, newScreen: Boolean) {
@@ -399,13 +497,14 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showApps() {
         val cells = apps.map { a ->
             val icon = ImageView(this).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
+                background = GradientDrawable().apply { cornerRadius = 44f; setColor(Color.WHITE) }
                 clipToOutline = true
-                setPadding(26, 26, 26, 26)
+                elevation = 6f
+                setPadding(30, 30, 30, 30)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             loadIcon(a.domain) { icon.setImageBitmap(it) }
-            cell(icon, 150, 150, a.label, { openApp(a, newScreen = false) }, { openApp(a, newScreen = true) })
+            cell(icon, 160, 160, a.label, { openApp(a, newScreen = false) }, { openApp(a, newScreen = true) })
         }
         showSheet("التطبيقات", "اضغط مطوّل لفتحه في شاشة جديدة", 4, cells)
     }
@@ -415,12 +514,10 @@ class MainActivity : Activity(), SensorEventListener {
         val cells = Env.items(this).map { item ->
             val img = roundedImage()
             Thread { val t = Env.thumb(this, item); runOnUiThread { img.setImageBitmap(t) } }.start()
-            cell(img, w, w / 2, item.label, { closeSheet(); setEnv(item) }, null)
+            pictureCard(img, w, item.label) { closeSheet(); setEnv(item) }
         }.toMutableList()
-        val mine = roundedImage().apply { setBackgroundColor(0xFF2A3440.toInt()) }
-        cells.add(cell(mine, w, w / 2, "🖼 صورة 360 من جوالي", { closeSheet(); pickImage() }, null))
-        val online = roundedImage().apply { setBackgroundColor(0xFF1F5F8B.toInt()) }
-        cells.add(0, cell(online, w, w / 2, "🌐 معرض الإنترنت (+1000)", { showOnline(0) }, null))
+        cells.add(0, actionCard("public", "معرض الإنترنت", "+1000 صورة", w, 0xFF1F6FEB.toInt(), 0xFF7C3AED.toInt()) { showOnline(0) })
+        cells.add(1, actionCard("image", "من جوالي", "صورة 360", w, 0xFF0EA5A4.toInt(), 0xFF2563EB.toInt()) { closeSheet(); pickImage() })
         showSheet("البيئات", "اختر المكان اللي تبي تكون فيه", 2, cells)
     }
 
@@ -428,6 +525,38 @@ class MainActivity : Activity(), SensorEventListener {
         background = GradientDrawable().apply { cornerRadius = 24f; setColor(0xFF2A3440.toInt()) }
         clipToOutline = true
         scaleType = ImageView.ScaleType.CENTER_CROP
+    }
+
+    /** 2:1 picture with its name on a dark fade at the bottom. */
+    private fun pictureCard(img: ImageView, w: Int, label: String, click: () -> Unit): View {
+        val box = FrameLayout(this).apply {
+            background = GradientDrawable().apply { cornerRadius = 32f; setColor(0xFF1E2630.toInt()) }
+            clipToOutline = true
+            setOnClickListener { click() }
+        }
+        box.addView(img, FrameLayout.LayoutParams(-1, -1))
+        box.addView(View(this).apply {
+            background = GradientDrawable(Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xCC000000.toInt()))
+        }, FrameLayout.LayoutParams(-1, w / 4, Gravity.BOTTOM))
+        box.addView(TextView(this).apply {
+            text = label; textSize = 13f; setTextColor(Color.WHITE); maxLines = 1
+            setPadding(22, 0, 22, 16)
+        }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        return box.also { it.layoutParams = GridLayout.LayoutParams().apply { width = w; height = w / 2; setMargins(10, 10, 10, 10) } }
+    }
+
+    /** Coloured card with a big icon, for actions in the surroundings menu. */
+    private fun actionCard(icon: String, title: String, sub: String, w: Int, c1: Int, c2: Int, click: () -> Unit): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable(Orientation.TL_BR, intArrayOf(c1, c2)).apply { cornerRadius = 32f }
+            setOnClickListener { click() }
+            addView(iconView(icon, 30f))
+            addView(TextView(this@MainActivity).apply { text = title; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER })
+            addView(TextView(this@MainActivity).apply { text = sub; textSize = 11f; setTextColor(0xCCFFFFFF.toInt()); gravity = Gravity.CENTER })
+        }
+        return box.also { it.layoutParams = GridLayout.LayoutParams().apply { width = w; height = w / 2; setMargins(10, 10, 10, 10) } }
     }
 
     private fun cell(img: ImageView, w: Int, h: Int, label: String, click: () -> Unit, longClick: (() -> Unit)?): View {
@@ -454,13 +583,13 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showOnline(theme: Int) {
         val all = phAssets
         if (all == null) {
-            Toast.makeText(this, "جاري تحميل المعرض…", Toast.LENGTH_SHORT).show()
+            hint("جاري تحميل المعرض…")
             pool.execute {
                 try {
                     val json = JSONObject(String(httpGet("https://api.polyhaven.com/assets?t=hdris")))
                     runOnUiThread { phAssets = json; showOnline(theme) }
                 } catch (e: Exception) {
-                    runOnUiThread { Toast.makeText(this, "ما قدرت أوصل للمعرض، تأكد من الإنترنت", Toast.LENGTH_LONG).show() }
+                    runOnUiThread { hint("ما قدرت أوصل للمعرض، تأكد من الإنترنت", long = true) }
                 }
             }
             return
@@ -482,7 +611,7 @@ class MainActivity : Activity(), SensorEventListener {
         val cells = hits.take(40).map { (_, id) ->
             val img = roundedImage()
             loadImage("https://cdn.polyhaven.com/asset_img/thumbs/$id.png?width=256&height=128", File(cacheDir, "pht_$id.png")) { img.setImageBitmap(it) }
-            cell(img, w, w / 2, all.getJSONObject(id).optString("name", id), { closeSheet(); usePhoto(id) }, null)
+            pictureCard(img, w, all.getJSONObject(id).optString("name", id)) { closeSheet(); usePhoto(id) }
         }
         val tabs = LinearLayout(this)
         themes.forEachIndexed { i, (name, _) ->
@@ -497,7 +626,7 @@ class MainActivity : Activity(), SensorEventListener {
     /** Download a Poly Haven photo (once), shrink it to fit the GPU and show it around you. */
     private fun usePhoto(id: String) {
         val file = File(filesDir, "ph_$id.jpg")
-        if (!file.exists()) Toast.makeText(this, "جاري تحميل الصورة… (ممكن تاخذ دقيقة)", Toast.LENGTH_LONG).show()
+        if (!file.exists()) hint("جاري تحميل الصورة… (ممكن تاخذ دقيقة)", long = true)
         pool.execute {
             try {
                 if (!file.exists()) {
@@ -511,7 +640,7 @@ class MainActivity : Activity(), SensorEventListener {
                 sky.setBitmap(bmp)
                 prefs.edit().putString("env_label", "ph:$id").apply()
             } catch (e: Exception) {
-                runOnUiThread { Toast.makeText(this, "فشل تحميل الصورة، جرّب مرة ثانية", Toast.LENGTH_LONG).show() }
+                runOnUiThread { hint("فشل تحميل الصورة، جرّب مرة ثانية", long = true) }
             }
         }
     }
@@ -544,21 +673,21 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showSheet(title: String, subtitle: String, columns: Int, cells: List<View>, extra: View? = null) {
         closeSheet()
         val dim = FrameLayout(this).apply {
-            setBackgroundColor(0xB3000000.toInt())
+            setBackgroundColor(0x99000000.toInt())
             isClickable = true
             setOnClickListener { closeSheet() }           // tap outside the card to close
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 32, 28, 28)
-            background = GradientDrawable().apply { setColor(0xF2161B22.toInt()); cornerRadius = 44f }
+            background = glass(56f, 0xF00E1116.toInt())
             isClickable = true
         }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(TextView(this).apply {
             text = title; textSize = 21f; setTextColor(Color.WHITE)
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(smallButton("✕") { closeSheet() })
+        head.addView(circleButton("close", 96) { closeSheet() })
         card.addView(head)
         card.addView(TextView(this).apply {
             text = subtitle; textSize = 13f; setTextColor(0xFF9AA5B1.toInt()); setPadding(0, 0, 0, 16)
@@ -575,11 +704,15 @@ class MainActivity : Activity(), SensorEventListener {
         dim.translationZ = 1000f
         root.addView(dim, FrameLayout.LayoutParams(-1, -1))
         sheet = dim
+        dim.alpha = 0f; dim.animate().alpha(1f).setDuration(180).start()
+        card.scaleX = 0.94f; card.scaleY = 0.94f
+        card.animate().scaleX(1f).scaleY(1f).setDuration(220).start()
     }
 
     private fun closeSheet() {
-        sheet?.let { root.removeView(it) }
+        val v = sheet ?: return
         sheet = null
+        v.animate().alpha(0f).setDuration(140).withEndAction { root.removeView(v) }.start()
     }
 
     /** Site icon from Google's favicon service, kept on the phone after the first download. */
@@ -599,7 +732,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun setEnv(item: Env.Item, announce: Boolean = true) {
         prefs.edit().putString("env_label", item.label).apply()
-        if (announce) Toast.makeText(this, item.label, Toast.LENGTH_SHORT).show()
+        if (announce) hint(item.label)
         Thread { sky.setBitmap(Env.load(this, item)) }.start()   // big photos decode off the UI thread
     }
 
@@ -635,7 +768,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun toggleLock() {
         if (!locked && selected == null) return
         locked = !locked
-        lockBtn.text = if (locked) "🔓\nفك" else "🔒\nتثبيت"
+        setIcon(lockIcon, if (locked) "lock_open" else "lock")
+        hint(if (locked) "الشاشة مثبتة قدامك، تقدر تكتب براحة" else "رجعت الشاشة لمكانها")
         if (!locked) selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p }
     }
 
@@ -654,7 +788,7 @@ class MainActivity : Activity(), SensorEventListener {
             val bmp = loadScaled(uri)
             runOnUiThread {
                 if (bmp != null) sky.setBitmap(bmp)
-                else Toast.makeText(this, "ما قدرت أفتح الصورة", Toast.LENGTH_SHORT).show()
+                else hint("ما قدرت أفتح الصورة")
             }
         }.start()
     }
@@ -696,11 +830,11 @@ class MainActivity : Activity(), SensorEventListener {
     private fun place(s: Screen, w: Float, h: Float, f: Float) {
         val p = s.panel
         p.pivotX = panelW / 2f
-        p.pivotY = s.h / 2f
+        p.pivotY = s.totalH / 2f
         if (locked && s == selected) {
-            val k = minOf(w * 0.94f / panelW, h * 0.62f / s.h)
+            val k = minOf(w * 0.94f / panelW, h * 0.66f / s.totalH)
             p.translationX = w / 2 - panelW / 2f
-            p.translationY = h * 0.38f - s.h / 2f
+            p.translationY = h * 0.40f - s.totalH / 2f
             p.scaleX = k; p.scaleY = k; p.rotation = 0f
             p.translationZ = 100f
             p.visibility = View.VISIBLE
@@ -720,7 +854,7 @@ class MainActivity : Activity(), SensorEventListener {
         val d = -pz
         val k = f * s.worldW / (panelW * d)
         p.translationX = w / 2 + f * px / d - panelW / 2f
-        p.translationY = h / 2 - f * py / d - s.h / 2f
+        p.translationY = h / 2 - f * py / d - s.totalH / 2f
         p.scaleX = k; p.scaleY = k
         p.rotation = Math.toDegrees(atan2(upx, upy).toDouble()).toFloat()
         p.translationZ = (20f - d).coerceAtLeast(0f)            // nearer screens drawn on top
@@ -741,7 +875,7 @@ class MainActivity : Activity(), SensorEventListener {
         super.onResume()
         val s = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             ?: sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        if (s == null) Toast.makeText(this, "جهازك ما فيه حسّاس دوران", Toast.LENGTH_LONG).show()
+        if (s == null) hint("جهازك ما فيه حسّاس دوران", long = true)
         else sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
         gl.onResume()
         screens.forEach { it.web.onResume() }
