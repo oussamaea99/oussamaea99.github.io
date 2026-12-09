@@ -47,8 +47,15 @@ class HandOverlay(c: Context) : View(c) {
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAA5AA9FF.toInt() }
 
-    fun show(points: FloatArray, x: Float, y: Float, pinching: Boolean, small: Boolean) {
-        pts = points; cx = x; cy = y; pinch = pinching; mini = small
+    private var close = 0f      // 0 = fingers open, 1 = pinched
+    private var dwell = 0f      // progress of a hold-still tap
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF5AA9FF.toInt(); style = Paint.Style.STROKE; strokeWidth = 8f; strokeCap = Paint.Cap.ROUND
+    }
+    private val arcBox = android.graphics.RectF()
+
+    fun show(points: FloatArray, x: Float, y: Float, pinching: Boolean, small: Boolean, closeness: Float = 0f, hold: Float = 0f) {
+        pts = points; cx = x; cy = y; pinch = pinching; mini = small; close = closeness; dwell = hold
         invalidate()
     }
 
@@ -82,8 +89,16 @@ class HandOverlay(c: Context) : View(c) {
         }
         pts2 = p
         drawHand(c, p)
-        if (pinch) c.drawCircle(cx, cy, 26f, fill)
-        c.drawCircle(cx, cy, if (pinch) 26f else 34f, ring)
+        // the ring shrinks as thumb and index come together, and fills blue at the moment of the click
+        val r = 46f - 24f * close
+        if (pinch) c.drawCircle(cx, cy, r, fill)
+        ring.alpha = 255
+        c.drawCircle(cx, cy, r, ring)
+        c.drawCircle(cx, cy, 5f, ring)                          // exact point that will be pressed
+        if (dwell > 0f) {
+            arcBox.set(cx - r - 12f, cy - r - 12f, cx + r + 12f, cy + r + 12f)
+            c.drawArc(arcBox, -90f, 360f * dwell, false, arc)
+        }
     }
 
     private fun drawHand(c: Canvas, p: FloatArray) {

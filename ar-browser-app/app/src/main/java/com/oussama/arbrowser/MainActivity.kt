@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -175,6 +176,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         gainIdx = prefs.getInt("hand_gain", 1).coerceIn(0, gains.size - 1)
         miniHand = prefs.getBoolean("hand_mini", true)
+        dwellOn = prefs.getBoolean("hand_dwell", false)
         curvedOn = CurveCard.isSupported && prefs.getBoolean("curved", true)
         val items = Env.items(this)
         val last = prefs.getString("env_label", null)
@@ -208,7 +210,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         try { Typeface.createFromAsset(assets, "fonts/icons.otf") } catch (e: Exception) { null }
     }
     private val emoji = mapOf(
-        "apps" to "📱", "panorama_horizontal" to "🖥", "landscape" to "🌄", "add" to "➕", "lock" to "🔒", "lock_open" to "🔓",
+        "apps" to "📱", "panorama_horizontal" to "🖥", "timer" to "⏱", "landscape" to "🌄", "add" to "➕", "lock" to "🔒", "lock_open" to "🔓",
         "center_focus_strong" to "🎯", "tune" to "🎚", "expand_more" to "⌄", "expand_less" to "⌃",
         "zoom_in" to "🔍", "zoom_out" to "🔎", "arrow_upward" to "⬆", "arrow_downward" to "⬇",
         "arrow_back" to "‹", "refresh" to "⟳", "close" to "✕", "crop_portrait" to "▯",
@@ -254,6 +256,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var gainIdx = 1
     private var miniHand = true                          // small hand drawing in the corner
     private var curvedOn = CurveCard.isSupported         // screens bent like a curved monitor
+    private var closeFrames = 0                          // frames in a row with fingers together
+    private var downX = 0f
+    private var downY = 0f
+    private var dragging = false                         // pinch moved far enough to become a drag
+    private var dwellOn = false                          // tap by holding the pointer still
+    private var dwellX = 0f
+    private var dwellY = 0f
+    private var dwellStart = 0L
+    private var tapX = 0f
+    private var tapY = 0f
+    private var dwellArmed = true                        // false after a dwell tap until the pointer moves away
+
+    private fun toggleDwell() {
+        dwellOn = !dwellOn
+        prefs.edit().putBoolean("hand_dwell", dwellOn).apply()
+        dwellStart = 0L
+        hint(if (dwellOn) "ضغط بالوقوف: وقّف المؤشر فوق الزر ثانية وحدة باش يتضغط" else "ضغط بالوقوف: مطفي", long = dwellOn)
+    }
 
     private fun toggleCurved() {
         if (!CurveCard.isSupported) { hint("الشاشات المقوّسة تحتاج أندرويد 13 أو أحدث"); return }
@@ -294,7 +314,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         (handIcon.parent as View).background = GradientDrawable().apply { cornerRadius = 40f; setColor(0x665AA9FF) }
         tracker = HandTracker(this, ::onHand) { msg -> runOnUiThread { hint("مشكلة في تتبّع اليد: $msg", long = true); stopHands() } }
             .also { it.start() }
-        hint("ارفع يدك قدام الكاميرا الخلفية • قرّب الإبهام من السبابة للضغط، وحرّك وأنت قارص للسحب", long = true)
+        hint("ارفع يدك قدام الكاميرا الخلفية • الدائرة هي المؤشر • قرّب الإبهام من السبابة حتى تتسكّر الدائرة = ضغطة • خليهم مسدودين وحرّك = سحب", long = true)
     }
 
     private fun stopHands() {
@@ -317,28 +337,63 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         for (i in 0 until 21) { pts[i * 2] = lm[i].x() * iw * k + ox; pts[i * 2 + 1] = lm[i].y() * ih * k + oy }
         fun d(a: Int, b: Int) = hypot(pts[a * 2] - pts[b * 2], pts[a * 2 + 1] - pts[b * 2 + 1])
         val ratio = d(4, 8) / maxOf(d(0, 9), 1f)                  // thumb–index gap relative to hand size
-        // pointer: between thumb tip and index tip, pushed away from the centre so small moves reach the edges
+        // pointer: the base of the thumb and index finger. Unlike the fingertips, it barely moves when
+        // you pinch, so the click lands where the pointer was. Pushed away from the centre so small
+        // hand moves reach the screen edges.
+        val ax = (pts[2 * 2] + pts[5 * 2]) / 2; val ay = (pts[2 * 2 + 1] + pts[5 * 2 + 1]) / 2
         val g = gains[gainIdx]
-        val rx = (w / 2 + ((pts[4 * 2] + pts[8 * 2]) / 2 - w / 2) * g).coerceIn(0f, w - 1)
-        val ry = (h / 2 + ((pts[4 * 2 + 1] + pts[8 * 2 + 1]) / 2 - h / 2) * g).coerceIn(0f, h - 1)
-        if (curX < 0) { curX = rx; curY = ry } else { curX += (rx - curX) * 0.45f; curY += (ry - curY) * 0.45f }
-        when {
-            !pinching && ratio < 0.28f -> { pinching = true; downTime = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN) }
-            pinching && ratio > 0.42f -> endPinch()
-            pinching -> touch(MotionEvent.ACTION_MOVE)
+        val rx = (w / 2 + (ax - w / 2) * g).coerceIn(0f, w - 1)
+        val ry = (h / 2 + (ay - h / 2) * g).coerceIn(0f, h - 1)
+        if (curX < 0) { curX = rx; curY = ry } else {
+            // steady when the hand is nearly still (no shaking), quick when it really moves
+            val a = (hypot(rx - curX, ry - curY) / 80f).coerceIn(0.18f, 0.7f)
+            curX += (rx - curX) * a; curY += (ry - curY) * a
         }
-        handOverlay.show(pts, curX, curY, pinching, miniHand)
+        closeFrames = if (ratio < 0.32f) closeFrames + 1 else 0
+        val now = SystemClock.uptimeMillis()
+        when {
+            !pinching && closeFrames >= 2 -> {
+                pinching = true; dragging = false; downX = curX; downY = curY; downTime = now
+                root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                touch(MotionEvent.ACTION_DOWN, downX, downY)
+            }
+            pinching && ratio > 0.48f -> endPinch()
+            pinching -> {
+                // small wobbles while pinching stay a tap; a real move becomes a drag / scroll
+                if (!dragging && hypot(curX - downX, curY - downY) > 40f) dragging = true
+                if (dragging) touch(MotionEvent.ACTION_MOVE)
+            }
+        }
+        // optional: hold the pointer still for a moment to tap, no pinch needed
+        var dwell = 0f
+        if (dwellOn && !pinching) {
+            if (!dwellArmed && hypot(curX - tapX, curY - tapY) > 60f) dwellArmed = true
+            if (dwellStart == 0L || hypot(curX - dwellX, curY - dwellY) > 28f) {
+                dwellX = curX; dwellY = curY; dwellStart = now
+            } else if (dwellArmed) {
+                dwell = ((now - dwellStart) / 1100f).coerceAtMost(1f)
+                if (dwell >= 1f) {
+                    dwellArmed = false; dwell = 0f; tapX = dwellX; tapY = dwellY
+                    downTime = now
+                    root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    touch(MotionEvent.ACTION_DOWN, dwellX, dwellY); touch(MotionEvent.ACTION_UP, dwellX, dwellY)
+                }
+            }
+        }
+        // how close the fingers are to a pinch: 0 = open, 1 = pinched
+        val close = if (pinching) 1f else ((0.75f - ratio) / (0.75f - 0.32f)).coerceIn(0f, 1f)
+        handOverlay.show(pts, curX, curY, pinching, miniHand, close, dwell)
     }
 
     private fun endPinch() {
         if (!pinching) return
         pinching = false
-        touch(MotionEvent.ACTION_UP)
+        if (dragging) touch(MotionEvent.ACTION_UP) else touch(MotionEvent.ACTION_UP, downX, downY)
     }
 
     /** Send a pretend finger touch at the pointer, as if the screen were tapped there. */
-    private fun touch(action: Int) {
-        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, curX, curY, 0)
+    private fun touch(action: Int, x: Float = curX, y: Float = curY) {
+        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
         e.source = InputDevice.SOURCE_TOUCHSCREEN
         root.dispatchTouchEvent(e)
         e.recycle()
@@ -559,6 +614,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             addDock(this, "speed", "حساسية") { cycleGain() }
             addDock(this, "picture_in_picture", "يد صغيرة") { toggleMiniHand() }
             addDock(this, "panorama_horizontal", "مقوّسة") { toggleCurved() }
+            addDock(this, "timer", "بالوقوف") { toggleDwell() }
         }
         val main = LinearLayout(this)
         addDock(main, "apps", "تطبيقات") { showApps() }
