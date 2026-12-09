@@ -1,6 +1,8 @@
 package com.oussama.arbrowser
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -16,6 +18,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -30,49 +33,63 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import java.net.URLEncoder
+import kotlin.math.asin
 import kotlin.math.atan2
-import kotlin.math.hypot
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.tan
 
 /**
- * A browser screen floating inside a 360° surrounding.
- * The surrounding is drawn with OpenGL; the screen is a real WebView whose position, size and tilt
+ * Browser screens floating inside a 360° surrounding.
+ * The surrounding is drawn with OpenGL; each screen is a real WebView whose position, size and tilt
  * are recomputed every frame from the phone's rotation, so it stays put in the virtual world while
  * touch, keyboard and log-ins keep working like a normal browser.
  */
 class MainActivity : Activity(), SensorEventListener {
 
     private val vfov = 70f                 // vertical field of view, shared with SkyRenderer
-    private val panelW = 1080              // the browser's own size in pixels, before scaling
-    private val panelH = 780
+    private val panelW = 1080              // a browser's own size in pixels, before scaling
+    private val panelH = 820
+    private val maxScreens = 4
+
+    /** One floating browser. yaw: radians clockwise from the start direction; pitch: radians up. */
+    private inner class Screen(
+        val panel: SelectFrame, val web: WebView, val urlBox: EditText,
+        var yaw: Float, var pitch: Float, var dist: Float = 2f, var worldW: Float = 1.6f
+    )
+
+    /** Frame that reports any touch inside it (to select the screen) without taking the touch. */
+    private class SelectFrame(c: Context) : FrameLayout(c) {
+        var onTouchStart: (() -> Unit)? = null
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) onTouchStart?.invoke()
+            return false
+        }
+    }
 
     private lateinit var root: FrameLayout
     private lateinit var gl: GLSurfaceView
     private lateinit var sky: SkyRenderer
-    private lateinit var panel: FrameLayout
-    private lateinit var web: WebView
-    private lateinit var urlBox: EditText
     private lateinit var lockBtn: Button
     private lateinit var sensors: SensorManager
+
+    private val screens = mutableListOf<Screen>()
+    private var selected: Screen? = null
+    private var locked = false             // selected screen pinned in front of the phone
+    private var envIndex = 0
 
     private val rot = FloatArray(16)       // latest device→world rotation, row-major
     private val tmp = FloatArray(16)
     private val rr = FloatArray(16)
     @Volatile private var hasRot = false
-
-    private var dirX = 0f                  // horizontal direction of the screen in the world
-    private var dirY = 1f
-    private var dist = 2f                  // metres from the viewer
-    private var worldW = 1.6f              // screen width in metres
-    private var locked = false             // screen pinned in front of the phone
-    private var envIndex = 0
     private val prefs by lazy { getSharedPreferences("ar", MODE_PRIVATE) }
 
     private val frame = object : Choreographer.FrameCallback {
         override fun doFrame(t: Long) {
-            place()
+            placeAll()
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -89,35 +106,59 @@ class MainActivity : Activity(), SensorEventListener {
             setRenderer(sky)
         }
         root.addView(gl, FrameLayout.LayoutParams(-1, -1))
-        buildPanel()
-        root.addView(panel, FrameLayout.LayoutParams(panelW, panelH, Gravity.TOP or Gravity.START))
         root.addView(buildControls(), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
 
         envIndex = prefs.getInt("env", 0)
         sky.setBitmap(Env.make(envIndex))
-        web.loadUrl(prefs.getString("url", null) ?: "https://m.youtube.com")
-        Toast.makeText(this, "لف بالجوال حتى تشوف حولك. اضغط 🔒 لما تبي تكتب أو تتصفّح براحة", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "لف بالجوال حتى تشوف حولك. اسحب الشريط فوق الشاشة لتحريكها، و🔒 للكتابة براحة", Toast.LENGTH_LONG).show()
     }
 
-    // ---------------- browser panel ----------------
-
-    private fun buildPanel() {
-        panel = FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                setColor(0xFF15191E.toInt())
-                cornerRadius = 28f
-                setStroke(6, 0xFFFF6A3D.toInt())
-            }
-            setPadding(10, 10, 10, 10)
+    // Screens are created once the first rotation reading arrives, so they open in front of you.
+    private fun restoreScreens() {
+        val saved = prefs.getString("urls", null)?.split('\n')?.filter { it.isNotBlank() }
+            .orEmpty().ifEmpty { listOf("https://m.youtube.com") }
+        val (yaw0, _) = facing()
+        saved.take(maxScreens).forEachIndexed { i, url ->
+            val offset = listOf(0f, 0.95f, -0.95f, 1.9f)[i]   // spread around you (~55° apart)
+            addScreen(url, yaw0 + offset, 0f)
         }
+        select(screens.firstOrNull())
+    }
+
+    private fun saveScreens() {
+        if (!hasRot) return                                   // screens not restored yet
+        prefs.edit().putString("urls", screens.joinToString("\n") { it.web.url ?: "" }).apply()
+    }
+
+    // ---------------- one browser screen ----------------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun addScreen(url: String, yaw: Float, pitch: Float): Screen? {
+        if (screens.size >= maxScreens) {
+            Toast.makeText(this, "الحد الأقصى $maxScreens شاشات", Toast.LENGTH_SHORT).show()
+            return null
+        }
+        val panel = SelectFrame(this).apply { setPadding(10, 0, 10, 10) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // grab bar: drag to move the screen around you; ✕ closes it
+        val handle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val grip = TextView(this).apply {
+            text = "⠿  اسحب من هنا"
+            textSize = 15f
+            setTextColor(0xFFB8C2CC.toInt())
+            gravity = Gravity.CENTER
+        }
+        handle.addView(grip, LinearLayout.LayoutParams(0, 110, 1f))
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        bar.addView(smallButton("‹") { if (web.canGoBack()) web.goBack() })
-        urlBox = EditText(this).apply {
+        val urlBox = EditText(this).apply {
             setSingleLine()
             textSize = 14f
             setTextColor(Color.WHITE)
@@ -126,19 +167,66 @@ class MainActivity : Activity(), SensorEventListener {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             textDirection = View.TEXT_DIRECTION_LTR
-            setOnEditorActionListener { _, _, _ -> go(text.toString()); true }
         }
+        val web = WebView(this)
+        val s = Screen(panel, web, urlBox, yaw, pitch)
+
+        handle.addView(smallButton("✕") { closeScreen(s) })
+        bar.addView(smallButton("‹") { if (web.canGoBack()) web.goBack() })
         bar.addView(urlBox, LinearLayout.LayoutParams(0, -2, 1f))
         bar.addView(smallButton("⟳") { web.reload() })
-        col.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        urlBox.setOnEditorActionListener { _, _, _ -> go(s, urlBox.text.toString()); true }
 
-        web = WebView(this)
-        setupWeb()
+        var lastX = 0f; var lastY = 0f
+        grip.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lastX = e.rawX; lastY = e.rawY; select(s) }
+                MotionEvent.ACTION_MOVE -> if (!locked) {
+                    val f = focal()
+                    s.yaw += (e.rawX - lastX) / f                 // pixels → angle near the centre of view
+                    s.pitch = (s.pitch - (e.rawY - lastY) / f).coerceIn(-1.2f, 1.2f)
+                    lastX = e.rawX; lastY = e.rawY
+                }
+            }
+            true
+        }
+
+        col.addView(handle, LinearLayout.LayoutParams(-1, -2))
+        col.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        setupWeb(s)
         col.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         panel.addView(col, FrameLayout.LayoutParams(-1, -1))
+        panel.onTouchStart = { select(s) }
+
+        root.addView(panel, root.childCount - 1, FrameLayout.LayoutParams(panelW, panelH, Gravity.TOP or Gravity.START))
+        screens.add(s)
+        web.loadUrl(url)
+        select(s)
+        return s
     }
 
-    private fun setupWeb() {
+    private fun closeScreen(s: Screen) {
+        if (locked && s == selected) toggleLock()
+        root.removeView(s.panel)
+        s.web.destroy()
+        screens.remove(s)
+        select(screens.lastOrNull())
+        saveScreens()
+    }
+
+    private fun select(s: Screen?) {
+        selected = s
+        for (x in screens) {
+            x.panel.background = GradientDrawable().apply {
+                setColor(0xFF15191E.toInt())
+                cornerRadius = 28f
+                setStroke(6, if (x == s) 0xFFFF6A3D.toInt() else 0xFF3A4552.toInt())
+            }
+        }
+    }
+
+    private fun setupWeb(s: Screen) {
+        val web = s.web
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -156,27 +244,27 @@ class MainActivity : Activity(), SensorEventListener {
         web.webViewClient = object : WebViewClient() {
             // "open in the app" links (intent://, tiktok://, …) would fail here: ignore them
             override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
-                val s = req.url.scheme
-                return !(s == "http" || s == "https")
+                val sc = req.url.scheme
+                return !(sc == "http" || sc == "https")
             }
             override fun onPageFinished(v: WebView, url: String) {
-                if (!urlBox.hasFocus()) urlBox.setText(url)
-                prefs.edit().putString("url", url).apply()
+                if (!s.urlBox.hasFocus()) s.urlBox.setText(url)
+                saveScreens()
             }
         }
     }
 
-    private fun go(text: String) {
-        val s = text.trim()
-        if (s.isEmpty()) return
+    private fun go(s: Screen, text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
         val url = when {
-            s.startsWith("http://") || s.startsWith("https://") -> s
-            s.contains('.') && !s.contains(' ') -> "https://$s"
-            else -> "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8")
+            t.startsWith("http://") || t.startsWith("https://") -> t
+            t.contains('.') && !t.contains(' ') -> "https://$t"
+            else -> "https://www.google.com/search?q=" + URLEncoder.encode(t, "UTF-8")
         }
-        web.loadUrl(url)
-        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(urlBox.windowToken, 0)
-        urlBox.clearFocus()
+        s.web.loadUrl(url)
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(s.urlBox.windowToken, 0)
+        s.urlBox.clearFocus()
     }
 
     // ---------------- controls ----------------
@@ -194,30 +282,31 @@ class MainActivity : Activity(), SensorEventListener {
             "فيسبوك" to "https://m.facebook.com",
             "جوجل" to "https://www.google.com"
         )
-        box.addView(row(sites.map { (name, url) -> name to { web.loadUrl(url) } }))
+        box.addView(row(sites.map { (name, url) -> controlButton(name) { openSite(url) } }))
         lockBtn = controlButton("🔒 ثبّت قدامي") { toggleLock() }
-        val tools = listOf(
-            controlButton("🎯 قدامي") { recenter() },
+        box.addView(row(listOf(
+            controlButton("➕ شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) },
+            controlButton("🎯 قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } },
             lockBtn,
-            controlButton("تكبير") { worldW = (worldW * 1.15f).coerceAtMost(6f) },
-            controlButton("تصغير") { worldW = (worldW / 1.15f).coerceAtLeast(0.4f) },
-            controlButton("أبعد") { dist = (dist + 0.5f).coerceAtMost(10f) },
-            controlButton("أقرب") { dist = (dist - 0.5f).coerceAtLeast(0.8f) },
+            controlButton("تكبير") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } },
+            controlButton("تصغير") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } },
+            controlButton("أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } },
+            controlButton("أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } },
             controlButton("🌄 البيئة") { nextEnv() },
             controlButton("🖼 صورة 360") { pickImage() }
-        )
-        val scroll = HorizontalScrollView(this)
-        val line = LinearLayout(this)
-        tools.forEach { line.addView(it) }
-        scroll.addView(line)
-        box.addView(scroll)
+        )))
         return box
     }
 
-    private fun row(items: List<Pair<String, () -> Unit>>): View {
+    private fun openSite(url: String) {
+        val s = selected ?: run { val (y, p) = facing(); addScreen(url, y, p); return }
+        s.web.loadUrl(url)
+    }
+
+    private fun row(items: List<View>): View {
         val scroll = HorizontalScrollView(this)
         val line = LinearLayout(this)
-        items.forEach { (t, a) -> line.addView(controlButton(t, a)) }
+        items.forEach { line.addView(it) }
         scroll.addView(line)
         return scroll
     }
@@ -244,9 +333,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun toggleLock() {
+        if (!locked && selected == null) return
         locked = !locked
         lockBtn.text = if (locked) "🔓 فك التثبيت" else "🔒 ثبّت قدامي"
-        if (!locked) recenter()
+        if (!locked) selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p }
     }
 
     private fun nextEnv() {
@@ -257,11 +347,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun pickImage() {
+        @Suppress("DEPRECATION")
         startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK)
     }
 
     @Deprecated("simple picker is enough here")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
         super.onActivityResult(req, res, data)
         val uri = data?.data
         if (req != PICK || res != RESULT_OK || uri == null) return
@@ -284,7 +376,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     } catch (e: Exception) { null }
 
-    // ---------------- placing the screen in the world ----------------
+    // ---------------- placing screens in the world ----------------
 
     private fun copyRot(out: FloatArray): Boolean {
         if (!hasRot) return false
@@ -292,47 +384,60 @@ class MainActivity : Activity(), SensorEventListener {
         return true
     }
 
-    /** Put the screen in the direction the phone is facing now. */
-    private fun recenter() {
-        if (!copyRot(rr)) return
-        val fx = -rr[2]; val fy = -rr[6]          // phone's forward (−Z) in world, horizontal part
-        val len = hypot(fx, fy)
-        if (len > 0.2f) { dirX = fx / len; dirY = fy / len }
+    private fun focal() = (root.height / 2f) / tan(Math.toRadians(vfov / 2.0)).toFloat()
+
+    /** Direction the phone points now, as (yaw, pitch). */
+    private fun facing(): Pair<Float, Float> {
+        if (!copyRot(rr)) return 0f to 0f
+        val fx = -rr[2]; val fy = -rr[6]; val fz = -rr[10]     // phone's forward (−Z) in world
+        return atan2(fx, fy) to asin(fz.coerceIn(-1f, 1f)).coerceIn(-1.2f, 1.2f)
     }
 
-    private fun place() {
+    private fun placeAll() {
         val w = root.width.toFloat(); val h = root.height.toFloat()
         if (w == 0f || !copyRot(rr)) return
-        panel.pivotX = panelW / 2f
-        panel.pivotY = panelH / 2f
-        if (locked) {
-            val s = w * 0.94f / panelW
-            panel.translationX = w / 2 - panelW / 2f
-            panel.translationY = h * 0.36f - panelH / 2f
-            panel.scaleX = s; panel.scaleY = s; panel.rotation = 0f
-            panel.visibility = View.VISIBLE
+        val f = focal()
+        for (s in screens) place(s, w, h, f)
+    }
+
+    private fun place(s: Screen, w: Float, h: Float, f: Float) {
+        val p = s.panel
+        p.pivotX = panelW / 2f
+        p.pivotY = panelH / 2f
+        if (locked && s == selected) {
+            val k = w * 0.94f / panelW
+            p.translationX = w / 2 - panelW / 2f
+            p.translationY = h * 0.36f - panelH / 2f
+            p.scaleX = k; p.scaleY = k; p.rotation = 0f
+            p.translationZ = 100f
+            p.visibility = View.VISIBLE
             return
         }
-        // screen centre in world → phone coordinates (transpose of the rotation)
-        val wx = dirX * dist; val wy = dirY * dist
-        val px = rr[0] * wx + rr[4] * wy
-        val py = rr[1] * wx + rr[5] * wy
-        val pz = rr[2] * wx + rr[6] * wy
-        if (pz > -0.15f) { panel.visibility = View.INVISIBLE; return }   // behind you
-        val f = (h / 2) / tan(Math.toRadians(vfov / 2.0)).toFloat()
+        val cp = cos(s.pitch); val sp = sin(s.pitch); val cy = cos(s.yaw); val sy = sin(s.yaw)
+        // screen centre and its "up" direction in the world (Z up)
+        val wx = cp * sy * s.dist; val wy = cp * cy * s.dist; val wz = sp * s.dist
+        val ux = -sp * sy; val uy = -sp * cy; val uz = cp
+        // world → phone coordinates is the transpose of the rotation: p_i = Σ_j R[j][i] w_j
+        val px = rr[0] * wx + rr[4] * wy + rr[8] * wz
+        val py = rr[1] * wx + rr[5] * wy + rr[9] * wz
+        val pz = rr[2] * wx + rr[6] * wy + rr[10] * wz
+        if (pz > -0.15f) { p.visibility = View.INVISIBLE; return }   // behind you
+        val upx = rr[0] * ux + rr[4] * uy + rr[8] * uz
+        val upy = rr[1] * ux + rr[5] * uy + rr[9] * uz
         val d = -pz
-        val s = f * worldW / (panelW * d)
-        panel.translationX = w / 2 + f * px / d - panelW / 2f
-        panel.translationY = h / 2 - f * py / d - panelH / 2f
-        panel.scaleX = s; panel.scaleY = s
-        panel.rotation = Math.toDegrees(atan2(rr[8], rr[9]).toDouble()).toFloat()  // world "up" seen by the phone
-        panel.visibility = View.VISIBLE
+        val k = f * s.worldW / (panelW * d)
+        p.translationX = w / 2 + f * px / d - panelW / 2f
+        p.translationY = h / 2 - f * py / d - panelH / 2f
+        p.scaleX = k; p.scaleY = k
+        p.rotation = Math.toDegrees(atan2(upx, upy).toDouble()).toFloat()
+        p.translationZ = (20f - d).coerceAtLeast(0f)            // nearer screens drawn on top
+        p.visibility = View.VISIBLE
     }
 
     override fun onSensorChanged(e: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(tmp, e.values)
         synchronized(rot) { System.arraycopy(tmp, 0, rot, 0, 16) }
-        if (!hasRot) { hasRot = true; recenter() }
+        if (!hasRot) { hasRot = true; restoreScreens() }
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -346,7 +451,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (s == null) Toast.makeText(this, "جهازك ما فيه حسّاس دوران", Toast.LENGTH_LONG).show()
         else sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
         gl.onResume()
-        web.onResume()
+        screens.forEach { it.web.onResume() }
         Choreographer.getInstance().postFrameCallback(frame)
     }
 
@@ -354,14 +459,17 @@ class MainActivity : Activity(), SensorEventListener {
         Choreographer.getInstance().removeFrameCallback(frame)
         sensors.unregisterListener(this)
         gl.onPause()
-        web.onPause()
+        screens.forEach { it.web.onPause() }
+        saveScreens()
         CookieManager.getInstance().flush()
         super.onPause()
     }
 
-    @Deprecated("back goes back in the browser first")
+    @Deprecated("back goes back in the selected browser first")
     override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack() else super.onBackPressed()
+        val web = selected?.web
+        @Suppress("DEPRECATION")
+        if (web != null && web.canGoBack()) web.goBack() else super.onBackPressed()
     }
 
     companion object { private const val PICK = 7 }
