@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     /** One floating browser. yaw: radians clockwise from the start direction; pitch: radians up. */
     private inner class Screen(
         val panel: SelectFrame, val web: WebView, val urlBox: EditText,
-        var yaw: Float, var pitch: Float, var dist: Float = 2f, var worldW: Float = 1.1f
+        var yaw: Float, var pitch: Float, var dist: Float = 2.7f, var worldW: Float = 1.1f
     ) {
         var mobileUA = ""
         var tall = true
@@ -1663,18 +1663,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val sel = selected ?: screens.first()
         when (arrangeMode) {
             0 -> {
-                val ang = screens.map { 2f * atan2(it.worldW / 2f, 2.2f) + 0.08f }
+                val ang = screens.map { 2f * atan2(it.worldW / 2f, 2.8f) + 0.08f }
                 var x = y0 - ang.sum() / 2f
-                screens.forEachIndexed { i, s -> animateTo(s, x + ang[i] / 2f, 0f, 2.2f, s.worldW); x += ang[i] }
+                screens.forEachIndexed { i, s -> animateTo(s, x + ang[i] / 2f, 0f, 2.8f, s.worldW); x += ang[i] }
                 hint("ترتيب: قوس حواليك")
             }
             1 -> {
                 val bigW = maxOf(sel.worldW, 1.4f)
-                animateTo(sel, y0, 0f, 2f, bigW)
-                val half = atan2(bigW / 2f, 2f)
+                animateTo(sel, y0, 0f, 2.6f, bigW)
+                val half = atan2(bigW / 2f, 2.6f)
                 screens.filter { it != sel }.forEachIndexed { i, s ->
                     val side = if (i % 2 == 0) 1 else -1
-                    animateTo(s, y0 + side * (half + 0.42f), if (i >= 2) -0.4f else 0.05f, 2.4f, 0.85f)
+                    animateTo(s, y0 + side * (half + 0.42f), if (i >= 2) -0.4f else 0.05f, 3f, 0.85f)
                 }
                 hint("ترتيب: تركيز على الشاشة المختارة")
             }
@@ -1683,7 +1683,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 screens.forEachIndexed { i, s ->
                     val col = if (n == 1) 0f else if (i % 2 == 0) -1f else 1f
                     val row = if (n <= 2) 0f else if (i < 2) 0.3f else -0.3f
-                    animateTo(s, y0 + col * 0.36f, row, 2.6f, 0.78f)
+                    animateTo(s, y0 + col * 0.3f, row, 3.2f, 0.78f)
                 }
                 hint("ترتيب: شبكة قدامك")
             }
@@ -1758,7 +1758,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             val url = j.optString("url").ifBlank { "https://www.google.com" }
             val s = addScreen(url, y0 + j.optDouble("yaw").toFloat(), j.optDouble("pitch").toFloat()) ?: continue
             if (s.tall != j.optBoolean("tall", true)) toggleShape(s)
-            s.dist = j.optDouble("dist", 2.0).toFloat()
+            s.dist = j.optDouble("dist", 2.7).toFloat()
             s.worldW = j.optDouble("w", 1.1).toFloat()
             if (j.optBoolean("desktop")) { s.web.settings.userAgentString = desktopUA; s.web.loadUrl(url) }
         }
