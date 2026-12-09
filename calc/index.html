@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <div id="hearts"></div>
@@ -42,7 +42,7 @@
     <button id="missBtn" class="icon" title="توحشتك">💌</button>
     <button id="menuBtn" class="icon" title="الإعدادات">⋮</button>
   </header>
-  <div id="searchBar" class="searchbar">
+  <div id="searchBar" class="searchbar" style="display:none">
     <input id="searchIn" placeholder="قلّب فالمحادثة…" autocomplete="off">
     <span id="searchCount"></span>
     <button id="searchUp" class="icon" title="الأقدم">▲</button>
@@ -52,7 +52,7 @@
   <div id="days" class="days"></div>
   <main id="list"></main>
   <div id="typing" class="typing"><span></span><span></span><span></span></div>
-  <div id="replyBar" class="replybar"><div class="rb-in"><b id="rbWho"></b><span id="rbText"></span></div><button id="rbX" class="icon">✕</button></div>
+  <div id="replyBar" class="replybar" style="display:none"><div class="rb-in"><b id="rbWho"></b><span id="rbText"></span></div><button id="rbX" class="icon">✕</button></div>
   <footer>
     <button id="stkBtn" class="icon" title="ستيكرز">😊</button>
     <button id="photoBtn" class="icon">📷</button>
@@ -85,7 +85,7 @@
   </div>
 </div>
 
-<div id="act" class="act"><div class="act-card">
+<div id="act" class="act" style="display:none"><div class="act-card">
   <button data-a="reply">↩️ رد</button>
   <button data-a="copy">📋 نسخ</button>
   <button data-a="del" class="danger">🗑 مسح عند بجوج</button>
@@ -93,6 +93,6 @@
 
 <div id="viewer" class="viewer"><img id="viewImg"></div>
 
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=13"></script>
 </body>
 </html>
