@@ -43,6 +43,7 @@ p{margin:0;color:#b8c2cc}
     <button id="big">تكبير</button>
     <button id="small">تصغير</button>
     <button id="play">⏯</button>
+    <button id="sound">🔊</button>
     <button id="del">حذف</button>
     <button id="exit">خروج</button>
   </div>
@@ -98,6 +99,7 @@ scene.add(reticle);
 
 const screens = [];     // {group, frame, update(), video?}
 let selected = null;
+let soundOn = true;     // sound plays from the selected screen only
 let moveMode = false;
 
 function demoTexture(n) {
@@ -175,7 +177,13 @@ function select(s) {
   if (selected) selected.frame.material.color.set(0x111111);
   selected = s;
   if (s) s.frame.material.color.set(0xff6a3d);
+  applySound();
   setMove(false);
+}
+// videos start muted (so they may autoplay); unmuting happens inside a tap, which browsers allow
+function applySound() {
+  for (const x of screens) if (x.video) x.video.muted = !(soundOn && x === selected);
+  $('sound').textContent = soundOn ? '🔊' : '🔇';
 }
 function setMove(on) {
   moveMode = on && !!selected;
@@ -198,6 +206,7 @@ $('del').onclick = () => {
   screens.splice(screens.indexOf(selected), 1);
   selected = null; select(screens[screens.length - 1] || null);
 };
+$('sound').onclick = () => { soundOn = !soundOn; applySound(); };
 $('exit').onclick = () => renderer.xr.getSession()?.end();
 
 // ---- AR session ----
