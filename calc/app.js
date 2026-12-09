@@ -80,6 +80,8 @@ async function enter(code, create) {
   const name = localStorage.name || '';
   if (!snap.exists()) {
     if (!create) return false;
+    // a wrong digit + holding "=" would quietly open a brand-new empty chat: ask first
+    if (!confirm('ما كاين حتى شات بهاد الرقم.\nواش بغيتي تخلق شات جديد خاوي؟\n\n(إلا كنتي باغي تدخل للشات ديالكم، راه غلطتي فشي رقم)')) return false;
     await F.setDoc(ref, { members: [uid], names: { [uid]: name }, created: Date.now() });
   } else {
     const d = snap.data();
@@ -163,7 +165,10 @@ function listen() {
   // A message's encrypted box never changes, so each one is decrypted once and remembered; only new
   // ones are decrypted, all at the same time. A newer update always wins over a slower older one.
   let seq = 0;
-  unsubMsgs = F.onSnapshot(q, async s => {
+  $('list').innerHTML = '<div class="day">⏳ كنجيب الميساجات…</div>';
+  unsubMsgs = F.onSnapshot(q, { includeMetadataChanges: true }, async s => {
+    // the phone's saved copy can be empty for a moment: wait for the server before showing "nothing"
+    if (s.empty && s.metadata?.fromCache) return;
     const my = ++seq;
     const docs = s.docs.map(d => ({ id: d.id, ...d.data() }));
     await Promise.all(docs.filter(d => !plain.has(d.id)).map(async d => plain.set(d.id, await unseal(d.box))));
@@ -254,6 +259,7 @@ function render() {
   }
   bubbles = keep;
   list.replaceChildren(frag);
+  if (!msgs.length) list.innerHTML = '<div class="day">مازال ما كاين حتى ميساج. كتب أول واحد 💌</div>';
   renderTicks();
   if (atBottom || msgs.length && msgs[msgs.length - 1].from === uid) list.scrollTop = list.scrollHeight;
 }
