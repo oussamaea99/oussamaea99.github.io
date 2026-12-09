@@ -226,19 +226,25 @@ function header() {
     : srvNow() - seen < 70000 ? 'متصل(ة) دابا' : seen ? 'آخر ظهور ' + when(seen) : '';
   const start = room.start;
   if (start) {
-    const days = Math.floor((Date.now() - new Date(start).getTime()) / 86400000);
+    const days = Math.round((Date.parse(dayKey(srvNow())) - Date.parse(start)) / 86400000);
     $('days').textContent = `💕 ${days} يوم مع بعض`;
   } else $('days').textContent = '';
 }
 setInterval(() => roomRef && header(), 5000);
 
+// All times are shown in Morocco time, whatever time zone or clock each phone has. Morocco went
+// back to GMT (UTC+0) for good on 20 Sept 2026; many phones still carry the old +1 rule, so we do
+// not trust the phone's time-zone data and compute Morocco time ourselves.
+const GMT_SINCE = Date.UTC(2026, 8, 20, 2, 0);
+const ma = t => new Date(t + (t >= GMT_SINCE ? 0 : 3600000));
+const TZ = 'UTC';
+const hm = t => ma(t).toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: TZ });
+const dayKey = t => ma(t).toISOString().slice(0, 10);  // 2026-12-09
 function when(t) {
-  const d = new Date(t), now = new Date();
-  const hm = d.toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === now.toDateString()) return 'اليوم ' + hm;
-  const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return 'البارح ' + hm;
-  return d.toLocaleDateString('ar-MA', { day: 'numeric', month: 'long' }) + ' ' + hm;
+  const now = srvNow(), k = dayKey(t), h = hm(t);
+  if (k === dayKey(now)) return 'اليوم ' + h;
+  if (k === dayKey(now - 86400000)) return 'البارح ' + h;
+  return ma(t).toLocaleDateString('ar-MA', { day: 'numeric', month: 'long', timeZone: TZ }) + ' ' + h;
 }
 
 function ping() { if (!document.hidden && roomRef) fs.updateDoc(roomRef, { ['seen.' + uid]: srvNow(), ['away.' + uid]: false }).catch(() => {}); }
@@ -267,7 +273,7 @@ function render() {
   const frag = document.createDocumentFragment(), keep = new Map();
   let lastDay = '', prev = null;
   for (const m of msgs) {
-    const day = new Date(m.t).toDateString();
+    const day = dayKey(m.t);
     const cont = prev && prev.from === m.from && day === lastDay && m.t - prev.t < 5 * 60000;
     prev = m;
     if (day !== lastDay) {
@@ -316,7 +322,7 @@ function bubble(m) {
   }
   if (m.kind !== 'heart') {
     const meta = document.createElement('div'); meta.className = 'meta';
-    meta.innerHTML = `<span>${new Date(m.t).toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' })}</span>`
+    meta.innerHTML = `<span>${hm(m.t)}</span>`
       + (m.from === uid ? '<span class="tick">✓</span>' : '');
     el.appendChild(meta);
   }
