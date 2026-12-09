@@ -253,7 +253,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), CAM)
     }
 
-    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
+    @Deprecated("simple permission request is enough here")
+    override fun onRequestPermissionsResult(req: Int, perms: Array<String>, res: IntArray) {
+        @Suppress("DEPRECATION")
         super.onRequestPermissionsResult(req, perms, res)
         if (req == CAM && res.firstOrNull() == PackageManager.PERMISSION_GRANTED) startHands()
         else if (req == CAM) hint("تتبّع اليد يحتاج إذن الكاميرا", long = true)
