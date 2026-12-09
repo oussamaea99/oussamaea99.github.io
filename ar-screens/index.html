@@ -20,6 +20,13 @@ p{margin:0;color:#b8c2cc}
 #bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:12px 10px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.65));pointer-events:auto}
 #bar button{min-height:48px;min-width:64px;padding:0 14px;border:0;border-radius:12px;background:rgba(20,26,34,.85);color:#fff;font:600 15px system-ui,sans-serif}
 #bar button.hot{background:#ff6a3d}
+#ytbox{position:absolute;top:calc(64px + env(safe-area-inset-top));left:12px;right:12px;display:flex;gap:8px;padding:10px;border-radius:14px;background:rgba(0,0,0,.75);pointer-events:auto}
+#ytbox[hidden]{display:none}
+#ytbox input{flex:1;min-height:48px;border:0;border-radius:10px;padding:0 12px;font-size:16px}
+#ytbox button{min-height:48px;padding:0 14px;border:0;border-radius:10px;font:600 15px system-ui,sans-serif;background:#ff6a3d;color:#fff}
+#ytbox button+button{background:#3a4552}
+.yt{position:absolute;left:0;top:0;transform-origin:0 0;border:0;background:#000;pointer-events:auto;display:none}
+textarea{width:100%;min-height:84px;border:0;border-radius:14px;padding:12px;font:15px/1.5 system-ui,sans-serif;background:#222b36;color:#f0f3f6}
 #hint{position:absolute;top:calc(14px + env(safe-area-inset-top));left:12px;right:12px;text-align:center;font-size:15px;background:rgba(0,0,0,.55);border-radius:12px;padding:8px 12px}
 </style>
 </head>
@@ -30,6 +37,7 @@ p{margin:0;color:#b8c2cc}
   <label class="btn alt" style="display:flex;align-items:center;justify-content:center">اختر فيديوهات
     <input id="pick" type="file" accept="video/*" multiple hidden>
   </label>
+  <textarea id="ytlist" dir="ltr" placeholder="روابط يوتيوب (اختياري): رابط في كل سطر"></textarea>
   <div id="files">ما اخترت فيديوهات، بتظهر شاشات تجريبية.</div>
   <button id="go" class="btn main" disabled>جاري الفحص...</button>
   <div id="status"></div>
@@ -37,8 +45,14 @@ p{margin:0;color:#b8c2cc}
 
 <div id="overlay">
   <div id="hint">حرّك الجوال ببطء حتى تظهر الدائرة، بعدين اضغط «+ شاشة»</div>
+  <div id="ytbox" hidden>
+    <input id="yturl" type="url" dir="ltr" placeholder="الصق رابط يوتيوب">
+    <button id="ytok">أضف</button>
+    <button id="ytno">إلغاء</button>
+  </div>
   <div id="bar">
     <button id="add" class="hot">+ شاشة</button>
+    <button id="yt" class="hot">+ يوتيوب</button>
     <button id="move">نقل</button>
     <button id="far">أبعد</button>
     <button id="near">أقرب</button>
@@ -143,16 +157,63 @@ async function makeScreen(position) {
   }
   tex.colorSpace = THREE.SRGBColorSpace;
   const big = 0.8, w = aspect >= 1 ? big : big * aspect, h = aspect >= 1 ? big / aspect : big;
+  addScreen(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), w, h, position, { update, video, live });
+}
+
+function addScreen(material, w, h, position, extra) {
   const group = new THREE.Group();
   const frame = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.04, h + 0.04), new THREE.MeshBasicMaterial({ color: 0x111111 }));
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
   panel.position.z = 0.002;
   group.add(frame, panel);
   placeGroup(group, position);
   scene.add(group);
-  const s = { group, frame, panel, update, video, live };
+  const s = { group, frame, panel, w, h, update: () => {}, video: null, live: false, yt: null, ...extra };
   screens.push(s);
   select(s);
+  return s;
+}
+
+// ---- YouTube: the real player in an iframe, laid over the 3D screen every frame ----
+function ytId(u) {
+  u = u.trim();
+  const m = u.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
+  return m ? m[1] : /^[\w-]{11}$/.test(u) ? u : null;
+}
+function makeYouTube(id, vertical, position) {
+  const big = 0.8, w = vertical ? big * 9 / 16 : big, h = vertical ? big : big * 9 / 16;
+  const el = document.createElement('iframe');
+  el.className = 'yt';
+  el.width = vertical ? 360 : 640; el.height = vertical ? 640 : 360;
+  el.allow = 'autoplay; encrypted-media; picture-in-picture';
+  el.src = `https://www.youtube.com/embed/${id}?playsinline=1&autoplay=1&rel=0&enablejsapi=1`;
+  overlay.prepend(el); // under the buttons
+  addScreen(new THREE.MeshBasicMaterial({ color: 0x000000 }), w, h, position, { yt: { el, playing: true } });
+}
+function ytCmd(s, func) { s.yt.el.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*'); }
+
+// homography: CSS matrix3d that maps a w×h box onto 4 screen points (tl, tr, bl, br)
+function adj(m) { return [m[4]*m[8]-m[5]*m[7], m[2]*m[7]-m[1]*m[8], m[1]*m[5]-m[2]*m[4], m[5]*m[6]-m[3]*m[8], m[0]*m[8]-m[2]*m[6], m[2]*m[3]-m[0]*m[5], m[3]*m[7]-m[4]*m[6], m[1]*m[6]-m[0]*m[7], m[0]*m[4]-m[1]*m[3]]; }
+function mm(a, b) { const c = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { let s = 0; for (let k = 0; k < 3; k++) s += a[3*i+k] * b[3*k+j]; c[3*i+j] = s; } return c; }
+function mv(m, v) { return [m[0]*v[0]+m[1]*v[1]+m[2]*v[2], m[3]*v[0]+m[4]*v[1]+m[5]*v[2], m[6]*v[0]+m[7]*v[1]+m[8]*v[2]]; }
+function basis(p) { const m = [p[0], p[2], p[4], p[1], p[3], p[5], 1, 1, 1]; const v = mv(adj(m), [p[6], p[7], 1]); return mm(m, [v[0], 0, 0, 0, v[1], 0, 0, 0, v[2]]); }
+function quadCSS(w, h, d) {
+  const t = mm(basis(d), adj(basis([0, 0, w, 0, 0, h, w, h])));
+  for (let i = 0; i < 9; i++) t[i] /= t[8];
+  return `matrix3d(${t[0]},${t[3]},0,${t[6]},${t[1]},${t[4]},0,${t[7]},0,0,1,0,${t[2]},${t[5]},0,${t[8]})`;
+}
+const tmp = new THREE.Vector3();
+function placeYT(s, cam) {
+  const el = s.yt.el, pts = [];
+  s.panel.updateMatrixWorld();
+  for (const [x, y] of [[-s.w / 2, s.h / 2], [s.w / 2, s.h / 2], [-s.w / 2, -s.h / 2], [s.w / 2, -s.h / 2]]) {
+    tmp.set(x, y, 0).applyMatrix4(s.panel.matrixWorld);
+    if (tmp.clone().applyMatrix4(cam.matrixWorldInverse).z > -0.05) { el.style.display = 'none'; return; } // behind the phone
+    tmp.project(cam);
+    pts.push((tmp.x + 1) / 2 * innerWidth, (1 - tmp.y) / 2 * innerHeight);
+  }
+  el.style.transform = quadCSS(el.width, el.height, pts);
+  el.style.display = 'block';
 }
 
 // put a screen at a point, raised a bit, turned to face the viewer (upright)
@@ -184,7 +245,10 @@ function select(s) {
 }
 // videos start muted (so they may autoplay); unmuting happens inside a tap, which browsers allow
 function applySound() {
-  for (const x of screens) if (x.video) x.video.muted = !(soundOn && x === selected);
+  for (const x of screens) {
+    if (x.video) x.video.muted = !(soundOn && x === selected);
+    if (x.yt) ytCmd(x, soundOn && x === selected ? 'unMute' : 'mute');
+  }
   $('sound').textContent = soundOn ? '🔊' : '🔇';
 }
 function setMove(on) {
@@ -195,8 +259,18 @@ function setMove(on) {
 
 // ---- buttons ----
 const overlay = $('overlay');
-for (const el of [$('bar'), $('hint')]) el.addEventListener('beforexrselect', e => e.preventDefault()); // taps on buttons are not AR taps
+for (const el of [$('bar'), $('hint'), $('ytbox')]) el.addEventListener('beforexrselect', e => e.preventDefault()); // taps on buttons are not AR taps
 $('add').onclick = () => makeScreen(targetPoint());
+let ytQueue = [];
+$('yt').onclick = () => { $('yturl').value = ytQueue[0] || ''; $('ytbox').hidden = false; };
+$('ytno').onclick = () => { $('ytbox').hidden = true; };
+$('ytok').onclick = () => {
+  const u = $('yturl').value, id = ytId(u);
+  if (!id) { hint('الرابط غير صحيح، انسخ رابط فيديو يوتيوب'); return; }
+  if (ytQueue[0] === u) ytQueue.shift();
+  $('ytbox').hidden = true;
+  makeYouTube(id, /\/shorts\//.test(u), targetPoint());
+};
 $('move').onclick = () => setMove(!moveMode);
 // push the selected screen away from / toward the phone along the line between them
 function nudge(step) {
@@ -210,11 +284,15 @@ $('far').onclick = () => nudge(0.4);
 $('near').onclick = () => nudge(-0.4);
 $('big').onclick = () => selected && selected.group.scale.multiplyScalar(1.2);
 $('small').onclick = () => selected && selected.group.scale.multiplyScalar(1 / 1.2);
-$('play').onclick = () => { const v = selected?.video; if (v) v.paused ? v.play() : v.pause(); };
+$('play').onclick = () => {
+  if (selected?.yt) { ytCmd(selected, selected.yt.playing ? 'pauseVideo' : 'playVideo'); selected.yt.playing = !selected.yt.playing; return; }
+  const v = selected?.video; if (v) v.paused ? v.play() : v.pause();
+};
 $('del').onclick = () => {
   if (!selected) return;
   scene.remove(selected.group);
   selected.video?.pause();
+  selected.yt?.el.remove();
   screens.splice(screens.indexOf(selected), 1);
   selected = null; select(screens[screens.length - 1] || null);
 };
@@ -225,6 +303,7 @@ $('exit').onclick = () => renderer.xr.getSession()?.end();
 let hitSource = null;
 $('go').onclick = async () => {
   videos.forEach(v => v.play().then(() => v.pause()).catch(() => {})); // unlock playback with this tap
+  ytQueue = $('ytlist').value.split(/\s+/).filter(ytId);
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test'],
@@ -241,7 +320,8 @@ $('go').onclick = async () => {
     session.addEventListener('selectend', onEnd);
     session.addEventListener('end', () => {
       hitSource = null; overlay.style.display = 'none'; $('start').style.display = 'flex';
-      screens.forEach(s => { s.video?.pause(); scene.remove(s.group); });
+      screens.forEach(s => { s.video?.pause(); s.yt?.el.remove(); scene.remove(s.group); });
+      $('ytbox').hidden = true;
       screens.length = 0; selected = null; videoIndex = 0; fingers.clear(); drag = pinch = null;
     });
   } catch (err) {
@@ -315,6 +395,8 @@ renderer.setAnimationLoop((t, frame) => {
   screens.forEach(s => s.live && s.update());                                          // video screens: every frame
   if (et - lastDraw > 0.25) { lastDraw = et; screens.forEach(s => !s.live && s.update(et)); } // demo screens: 4x/sec
   renderer.render(scene, camera);
+  const xrCam = renderer.xr.isPresenting && renderer.xr.getCamera().cameras[0];
+  if (xrCam) screens.forEach(s => s.yt && placeYT(s, xrCam));
 });
 addEventListener('resize', () => renderer.setSize(innerWidth, innerHeight));
 </script>
