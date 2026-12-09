@@ -1,6 +1,8 @@
 package com.oussama.arbrowser
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -15,6 +17,26 @@ import kotlin.random.Random
 object Env {
     val names = listOf("فضاء", "غروب", "سينما", "شاطئ")
     val count get() = names.size
+
+    /** One surrounding: a real 360° photo packed in assets/env, or one of the painted ones. */
+    data class Item(val label: String, val photo: String? = null, val thumb: String? = null, val painted: Int = 0)
+
+    private var cached: List<Item>? = null
+
+    fun items(ctx: Context): List<Item> = cached ?: run {
+        val photos = try {
+            ctx.assets.open("env/list.txt").bufferedReader().readLines()
+                .mapNotNull { l -> l.split('|').takeIf { it.size == 3 }?.let { Item(it[2], "env/" + it[0], "env/" + it[1]) } }
+        } catch (e: Exception) { emptyList() }
+        (photos + names.mapIndexed { i, n -> Item(n, painted = i) }).also { cached = it }
+    }
+
+    fun load(ctx: Context, item: Item): Bitmap =
+        item.photo?.let { f -> ctx.assets.open(f).use { BitmapFactory.decodeStream(it) } } ?: make(item.painted)
+
+    fun thumb(ctx: Context, item: Item): Bitmap =
+        item.thumb?.let { f -> ctx.assets.open(f).use { BitmapFactory.decodeStream(it) } }
+            ?: Bitmap.createScaledBitmap(make(item.painted), 256, 128, true)
 
     private const val W = 2048f
     private const val H = 1024f

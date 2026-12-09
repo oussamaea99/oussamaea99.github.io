@@ -31,10 +31,16 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageView
+import android.widget.ScrollView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -59,7 +65,30 @@ class MainActivity : Activity(), SensorEventListener {
     private inner class Screen(
         val panel: SelectFrame, val web: WebView, val urlBox: EditText,
         var yaw: Float, var pitch: Float, var dist: Float = 2f, var worldW: Float = 1.6f
+    ) { var mobileUA = "" }
+
+    /** A site in the app menu. desktop: the site only works with a computer browser (e.g. WhatsApp Web). */
+    private data class App(val label: String, val url: String, val domain: String, val desktop: Boolean = false)
+
+    private val apps = listOf(
+        App("يوتيوب", "https://m.youtube.com", "youtube.com"),
+        App("تيك توك", "https://www.tiktok.com", "tiktok.com"),
+        App("إنستغرام", "https://www.instagram.com", "instagram.com"),
+        App("فيسبوك", "https://m.facebook.com", "facebook.com"),
+        App("X", "https://x.com", "x.com"),
+        App("واتساب", "https://web.whatsapp.com", "whatsapp.com", desktop = true),
+        App("تيليغرام", "https://web.telegram.org", "telegram.org"),
+        App("سناب شات", "https://web.snapchat.com", "snapchat.com", desktop = true),
+        App("ChatGPT", "https://chatgpt.com", "chatgpt.com"),
+        App("Claude", "https://claude.ai", "claude.ai"),
+        App("Gemini", "https://gemini.google.com", "gemini.google.com"),
+        App("جوجل", "https://www.google.com", "google.com"),
+        App("نتفليكس", "https://www.netflix.com", "netflix.com"),
+        App("تويتش", "https://m.twitch.tv", "twitch.tv"),
+        App("ويكيبيديا", "https://ar.m.wikipedia.org", "wikipedia.org"),
+        App("خرائط", "https://www.google.com/maps", "maps.google.com")
     )
+    private val desktopUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     /** Frame that reports any touch inside it (to select the screen) without taking the touch. */
     private class SelectFrame(c: Context) : FrameLayout(c) {
@@ -79,7 +108,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val screens = mutableListOf<Screen>()
     private var selected: Screen? = null
     private var locked = false             // selected screen pinned in front of the phone
-    private var envIndex = 0
+    private var sheet: View? = null        // the open menu (apps or surroundings), if any
 
     private val rot = FloatArray(16)       // latest device→world rotation, row-major
     private val tmp = FloatArray(16)
@@ -109,8 +138,8 @@ class MainActivity : Activity(), SensorEventListener {
         root.addView(buildControls(), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
 
-        envIndex = prefs.getInt("env", 0)
-        sky.setBitmap(Env.make(envIndex))
+        val items = Env.items(this)
+        setEnv(items.find { it.label == prefs.getString("env_label", null) } ?: items.first(), announce = false)
         Toast.makeText(this, "لف بالجوال حتى تشوف حولك. اسحب الشريط فوق الشاشة لتحريكها، و🔒 للكتابة براحة", Toast.LENGTH_LONG).show()
     }
 
@@ -237,6 +266,7 @@ class MainActivity : Activity(), SensorEventListener {
             displayZoomControls = false
             // look like the regular browser: some sites refuse the in-app "wv" marker
             userAgentString = userAgentString.replace("; wv", "")
+            s.mobileUA = userAgentString
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
@@ -275,32 +305,145 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(12, 12, 12, 36)
             setBackgroundColor(0x99000000.toInt())
         }
-        val sites = listOf(
-            "يوتيوب" to "https://m.youtube.com",
-            "تيك توك" to "https://www.tiktok.com",
-            "إنستغرام" to "https://www.instagram.com",
-            "فيسبوك" to "https://m.facebook.com",
-            "جوجل" to "https://www.google.com"
-        )
-        box.addView(row(sites.map { (name, url) -> controlButton(name) { openSite(url) } }))
         lockBtn = controlButton("🔒 ثبّت قدامي") { toggleLock() }
         box.addView(row(listOf(
-            controlButton("➕ شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) },
-            controlButton("🎯 قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } },
+            controlButton("📱 التطبيقات") { showApps() },
+            controlButton("🌄 البيئات") { showEnvs() },
             lockBtn,
+            controlButton("➕ شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) },
+            controlButton("🎯 قدامي") { selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p } }
+        )))
+        box.addView(row(listOf(
             controlButton("تكبير") { selected?.let { it.worldW = (it.worldW * 1.15f).coerceAtMost(6f) } },
             controlButton("تصغير") { selected?.let { it.worldW = (it.worldW / 1.15f).coerceAtLeast(0.4f) } },
             controlButton("أبعد") { selected?.let { it.dist = (it.dist + 0.5f).coerceAtMost(10f) } },
-            controlButton("أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } },
-            controlButton("🌄 البيئة") { nextEnv() },
-            controlButton("🖼 صورة 360") { pickImage() }
+            controlButton("أقرب") { selected?.let { it.dist = (it.dist - 0.5f).coerceAtLeast(0.8f) } }
         )))
         return box
     }
 
-    private fun openSite(url: String) {
-        val s = selected ?: run { val (y, p) = facing(); addScreen(url, y, p); return }
-        s.web.loadUrl(url)
+    private fun openApp(a: App, newScreen: Boolean) {
+        closeSheet()
+        val s = if (newScreen || selected == null) {
+            val (y, p) = facing(); addScreen("about:blank", y, p) ?: return
+        } else selected!!
+        s.web.settings.userAgentString = if (a.desktop) desktopUA else s.mobileUA
+        s.web.loadUrl(a.url)
+    }
+
+    // ---------------- menus: apps and surroundings ----------------
+
+    private fun showApps() {
+        val cells = apps.map { a ->
+            val icon = ImageView(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
+                clipToOutline = true
+                setPadding(26, 26, 26, 26)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            loadIcon(a.domain) { icon.setImageBitmap(it) }
+            cell(icon, 150, 150, a.label, { openApp(a, newScreen = false) }, { openApp(a, newScreen = true) })
+        }
+        showSheet("التطبيقات", "اضغط مطوّل لفتحه في شاشة جديدة", 4, cells)
+    }
+
+    private fun showEnvs() {
+        val w = (root.width - 220) / 2
+        val cells = Env.items(this).map { item ->
+            val img = roundedImage()
+            Thread { val t = Env.thumb(this, item); runOnUiThread { img.setImageBitmap(t) } }.start()
+            cell(img, w, w / 2, item.label, { closeSheet(); setEnv(item) }, null)
+        }.toMutableList()
+        val mine = roundedImage().apply { setBackgroundColor(0xFF2A3440.toInt()) }
+        cells.add(cell(mine, w, w / 2, "🖼 صورة 360 من جوالي", { closeSheet(); pickImage() }, null))
+        showSheet("البيئات", "اختر المكان اللي تبي تكون فيه", 2, cells)
+    }
+
+    private fun roundedImage() = ImageView(this).apply {
+        background = GradientDrawable().apply { cornerRadius = 24f; setColor(0xFF2A3440.toInt()) }
+        clipToOutline = true
+        scaleType = ImageView.ScaleType.CENTER_CROP
+    }
+
+    private fun cell(img: ImageView, w: Int, h: Int, label: String, click: () -> Unit, longClick: (() -> Unit)?): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(10, 14, 10, 14)
+            setOnClickListener { click() }
+            if (longClick != null) setOnLongClickListener { longClick(); true }
+        }
+        box.addView(img, LinearLayout.LayoutParams(w, h))
+        box.addView(TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(0, 10, 0, 0)
+        }, LinearLayout.LayoutParams(maxOf(w, 170), -2))
+        return box
+    }
+
+    private fun showSheet(title: String, subtitle: String, columns: Int, cells: List<View>) {
+        closeSheet()
+        val dim = FrameLayout(this).apply {
+            setBackgroundColor(0xB3000000.toInt())
+            isClickable = true
+            setOnClickListener { closeSheet() }           // tap outside the card to close
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 32, 28, 28)
+            background = GradientDrawable().apply { setColor(0xF2161B22.toInt()); cornerRadius = 44f }
+            isClickable = true
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = title; textSize = 21f; setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(smallButton("✕") { closeSheet() })
+        card.addView(head)
+        card.addView(TextView(this).apply {
+            text = subtitle; textSize = 13f; setTextColor(0xFF9AA5B1.toInt()); setPadding(0, 0, 0, 16)
+        })
+        val grid = GridLayout(this).apply { columnCount = columns }
+        cells.forEach { grid.addView(it) }
+        val scroll = ScrollView(this)
+        scroll.addView(grid, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL))
+        card.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        dim.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            setMargins(30, 120, 30, 120)
+        })
+        dim.translationZ = 1000f
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1))
+        sheet = dim
+    }
+
+    private fun closeSheet() {
+        sheet?.let { root.removeView(it) }
+        sheet = null
+    }
+
+    /** Site icon from Google's favicon service, kept on the phone after the first download. */
+    private fun loadIcon(domain: String, done: (Bitmap) -> Unit) {
+        val file = File(cacheDir, "icon_$domain.png")
+        Thread {
+            try {
+                val bytes = if (file.exists()) file.readBytes() else {
+                    val c = URL("https://www.google.com/s2/favicons?domain=$domain&sz=128").openConnection() as HttpURLConnection
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.inputStream.use { it.readBytes() }.also { file.writeBytes(it) }
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { b -> runOnUiThread { done(b) } }
+            } catch (e: Exception) { /* no icon: the name under it is enough */ }
+        }.start()
+    }
+
+    private fun setEnv(item: Env.Item, announce: Boolean = true) {
+        prefs.edit().putString("env_label", item.label).apply()
+        if (announce) Toast.makeText(this, item.label, Toast.LENGTH_SHORT).show()
+        Thread { sky.setBitmap(Env.load(this, item)) }.start()   // big photos decode off the UI thread
     }
 
     private fun row(items: List<View>): View {
@@ -337,13 +480,6 @@ class MainActivity : Activity(), SensorEventListener {
         locked = !locked
         lockBtn.text = if (locked) "🔓 فك التثبيت" else "🔒 ثبّت قدامي"
         if (!locked) selected?.let { val (y, p) = facing(); it.yaw = y; it.pitch = p }
-    }
-
-    private fun nextEnv() {
-        envIndex = (envIndex + 1) % Env.count
-        prefs.edit().putInt("env", envIndex).apply()
-        sky.setBitmap(Env.make(envIndex))
-        Toast.makeText(this, Env.names[envIndex], Toast.LENGTH_SHORT).show()
     }
 
     private fun pickImage() {
@@ -467,6 +603,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     @Deprecated("back goes back in the selected browser first")
     override fun onBackPressed() {
+        if (sheet != null) { closeSheet(); return }
         val web = selected?.web
         @Suppress("DEPRECATION")
         if (web != null && web.canGoBack()) web.goBack() else super.onBackPressed()

@@ -23,6 +23,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+      - name: Fetch 360 photos (Poly Haven, CC0)
+        run: |
+          pip install --quiet pillow
+          python3 ar-browser-app/tools/fetch_env_photos.py
       - name: Build APK
         run: gradle -p ar-browser-app assembleDebug --no-daemon
       - name: Publish APK as a download
