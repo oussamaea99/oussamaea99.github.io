@@ -1,0 +1,23 @@
+<!doctype html><html lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<style>
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px 22px 30px}
+#grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px}
+#view{position:fixed;inset:0;background:#000;display:none;align-items:center;justify-content:center}
+#view img{max-width:100%;max-height:100%}
+#view .bar{position:absolute;bottom:24px;display:flex;gap:14px}
+.empty{text-align:center;padding:120px 30px;font-size:22px}
+</style></head><body>
+<div class="top"><h1>🖼 الصور</h1><button class="primary" onclick="pick.click()">+ اختار صور</button></div>
+<input id="pick" type="file" accept="image/*" multiple hidden>
+<div id="grid"><div class="empty muted" style="grid-column:1/4">اختار صور من جوالك باش تشوفهم هنا كبار</div></div>
+<div id="view"><img id="big"><div class="bar"><button onclick="nav(1)">›</button><button id="pl" onclick="play()">▶ عرض</button><button onclick="closeV()">✕</button><button onclick="nav(-1)">‹</button></div></div>
+<script>
+let urls=[],cur=0,timer=0;const big=document.getElementById('big');
+pick.onchange=()=>{urls=urls.concat([...pick.files].map(f=>URL.createObjectURL(f)));const g=document.getElementById('grid');g.innerHTML='';
+ urls.forEach((u,i)=>{const im=new Image();im.src=u;im.onclick=()=>openV(i);g.appendChild(im)})};
+function openV(i){cur=i;big.src=urls[i];view.style.display='flex'}
+function closeV(){view.style.display='none';clearInterval(timer);timer=0;pl.textContent='▶ عرض'}
+function nav(d){cur=(cur+d+urls.length)%urls.length;big.src=urls[cur]}
+function play(){if(timer){clearInterval(timer);timer=0;pl.textContent='▶ عرض'}else{timer=setInterval(()=>nav(1),3000);pl.textContent='⏸'}}
+let sx=0;view.addEventListener('touchstart',e=>sx=e.touches[0].clientX);view.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>60)nav(dx>0?-1:1)});
+</script></body></html>

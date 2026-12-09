@@ -11,8 +11,8 @@ android {
         applicationId = "com.oussama.arbrowser"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.1"
+        versionCode = 15
+        versionName = "2.2"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }   // phones only: smaller app
     }
 

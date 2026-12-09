@@ -1,0 +1,26 @@
+<!doctype html><html lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<style>
+.wrap{padding:8px 22px 30px;display:flex;flex-direction:column;gap:18px}
+.now{display:flex;align-items:center;gap:26px}.now .ic{font-size:120px}.now .t{font-size:96px;font-weight:200;direction:ltr}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;text-align:center;font-size:18px}
+.days .ic{font-size:40px;margin:6px 0}
+.row{display:flex;gap:12px}
+</style></head><body>
+<div class="top"><h1>☀️ الطقس</h1></div>
+<div class="wrap">
+<div class="row"><input id="city" placeholder="سمية المدينة"><button class="primary" onclick="find()">بحث</button></div>
+<div id="out" class="muted" style="font-size:21px">كتب سمية المدينة ديالك</div>
+</div>
+<script>
+const W={0:['☀️','صحو'],1:['🌤','صحو تقريباً'],2:['⛅','غيوم خفيفة'],3:['☁️','غائم'],45:['🌫','ضباب'],48:['🌫','ضباب'],51:['🌦','رذاذ'],53:['🌦','رذاذ'],55:['🌦','رذاذ'],61:['🌧','شتا خفيفة'],63:['🌧','شتا'],65:['🌧','شتا قوية'],71:['🌨','ثلج'],73:['🌨','ثلج'],75:['❄️','ثلج قوي'],80:['🌦','زخات'],81:['🌧','زخات'],82:['⛈','زخات قوية'],95:['⛈','عواصف رعدية'],96:['⛈','عواصف'],99:['⛈','عواصف']};
+const w=c=>W[c]||['🌡',''];
+async function find(){const q=city.value.trim();if(!q)return;out.textContent='جاري البحث…';
+ try{const g=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=ar&name='+encodeURIComponent(q))).json();
+ if(!g.results){out.textContent='ما لقيتش هاد المدينة';return}const p=g.results[0];localStorage.city=q;
+ const f=await (await fetch('https://api.open-meteo.com/v1/forecast?latitude='+p.latitude+'&longitude='+p.longitude+'&current=temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto')).json();
+ const c=f.current;let h='<div class="card"><div style="font-size:26px">'+p.name+(p.country?' · '+p.country:'')+'</div><div class="now"><div class="ic">'+w(c.weather_code)[0]+'</div><div><div class="t">'+Math.round(c.temperature_2m)+'°</div><div style="font-size:24px">'+w(c.weather_code)[1]+'</div></div></div><div class="muted" style="font-size:20px">💨 '+Math.round(c.wind_speed_10m)+' كم/س · 💧 '+c.relative_humidity_2m+'%</div></div><div class="card days">';
+ f.daily.time.forEach((d,i)=>{h+='<div><div class="muted">'+new Date(d).toLocaleDateString('ar-MA',{weekday:'short'})+'</div><div class="ic">'+w(f.daily.weather_code[i])[0]+'</div><div>'+Math.round(f.daily.temperature_2m_max[i])+'°</div><div class="muted">'+Math.round(f.daily.temperature_2m_min[i])+'°</div></div>'});
+ out.innerHTML=h+'</div>'}catch(e){out.textContent='ما قدرتش نوصل للطقس، شوف الإنترنت'}}
+city.onkeydown=e=>{if(e.key==='Enter')find()};
+if(localStorage.city){city.value=localStorage.city;find()}
+</script></body></html>

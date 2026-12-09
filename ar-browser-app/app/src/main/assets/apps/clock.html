@@ -1,0 +1,38 @@
+<!doctype html><html lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<style>
+.pane{display:none;flex-direction:column;align-items:center;gap:26px;padding:40px 22px}.pane.on{display:flex}
+.big{font-size:120px;font-weight:200;direction:ltr;font-variant-numeric:tabular-nums}
+.date{font-size:26px}
+.row{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}.row button{min-width:150px}
+#laps{width:100%;max-width:600px;font-size:22px;direction:ltr}#laps div{display:flex;justify-content:space-between;padding:12px 18px;border-bottom:1px solid rgba(255,255,255,.08)}
+#ring{width:420px;height:420px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+</style></head><body>
+<div class="top"><h1>⏰ الساعة</h1></div>
+<div class="tabs"><button class="on" onclick="tab(0)">الساعة</button><button onclick="tab(1)">مؤقّت</button><button onclick="tab(2)">كرونو</button></div>
+<div class="pane on"><div class="big" id="now"></div><div class="date muted" id="day"></div></div>
+<div class="pane"><div id="ring"><div class="big" id="tm" style="font-size:90px">05:00</div></div>
+<div class="row"><button onclick="addT(60)">+1 د</button><button onclick="addT(300)">+5 د</button><button onclick="addT(900)">+15 د</button></div>
+<div class="row"><button class="primary" id="tgo" onclick="tGo()">ابدا</button><button onclick="tReset()">صفّر</button></div></div>
+<div class="pane"><div class="big" id="sw">00:00.0</div>
+<div class="row"><button class="primary" id="sgo" onclick="sGo()">ابدا</button><button onclick="lap()">دورة</button><button onclick="sReset()">صفّر</button></div><div id="laps"></div></div>
+<script>
+const $=id=>document.getElementById(id),p2=n=>String(Math.floor(n)).padStart(2,'0');
+function tab(i){document.querySelectorAll('.pane').forEach((p,j)=>p.classList.toggle('on',i==j));document.querySelectorAll('.tabs button').forEach((b,j)=>b.classList.toggle('on',i==j))}
+let tLeft=300,tTotal=300,tEnd=0,swStart=0,swAcc=0,laps=[];
+function fmt(s){return p2(s/60)+':'+p2(s%60)}
+function beep(){try{const c=new AudioContext();[0,.35,.7].forEach(t=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=880;o.connect(g);g.connect(c.destination);g.gain.setValueAtTime(.3,c.currentTime+t);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+t+.3);o.start(c.currentTime+t);o.stop(c.currentTime+t+.3)})}catch(e){}}
+function addT(s){if(!tEnd){tLeft+=s;tTotal=tLeft}else{tEnd+=s*1000;tTotal+=s}}
+function tGo(){if(tEnd){tLeft=(tEnd-Date.now())/1000;tEnd=0;$('tgo').textContent='كمّل'}else if(tLeft>0){tEnd=Date.now()+tLeft*1000;$('tgo').textContent='وقّف'}}
+function tReset(){tEnd=0;tLeft=tTotal=300;$('tgo').textContent='ابدا'}
+function sGo(){if(swStart){swAcc+=Date.now()-swStart;swStart=0;$('sgo').textContent='كمّل'}else{swStart=Date.now();$('sgo').textContent='وقّف'}}
+function swNow(){return swAcc+(swStart?Date.now()-swStart:0)}
+function swFmt(ms){return p2(ms/60000)+':'+p2(ms/1000%60)+'.'+Math.floor(ms/100%10)}
+function lap(){if(!swNow())return;laps.unshift(swNow());$('laps').innerHTML=laps.map((l,i)=>'<div><span>#'+(laps.length-i)+'</span><span>'+swFmt(l)+'</span></div>').join('')}
+function sReset(){swStart=0;swAcc=0;laps=[];$('laps').innerHTML='';$('sgo').textContent='ابدا'}
+setInterval(()=>{const d=new Date();$('now').textContent=p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds());
+$('day').textContent=d.toLocaleDateString('ar-MA',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+let left=tEnd?(tEnd-Date.now())/1000:tLeft;if(tEnd&&left<=0){tEnd=0;tLeft=0;left=0;$('tgo').textContent='ابدا';beep()}
+$('tm').textContent=fmt(Math.ceil(Math.max(left,0)));const f=tTotal?Math.max(left,0)/tTotal:0;
+$('ring').style.background='conic-gradient(#7c3aed '+(f*360)+'deg, rgba(255,255,255,.08) 0)';
+$('sw').textContent=swFmt(swNow())},100);
+</script></body></html>

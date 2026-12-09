@@ -1,0 +1,14 @@
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{font-family:system-ui,sans-serif;background:radial-gradient(circle at 20% 0%,#1d2a44,#0b0f17 70%);color:#fff;direction:rtl;overflow-x:hidden}
+.top{display:flex;align-items:center;gap:12px;padding:22px 22px 10px}
+.top h1{font-size:30px;font-weight:700;flex:1}
+button{font:inherit;color:#fff;border:0;border-radius:22px;background:rgba(255,255,255,.12);padding:16px 22px;font-size:20px}
+button:active{transform:scale(.95);background:rgba(255,255,255,.22)}
+.primary{background:linear-gradient(135deg,#3b82f6,#7c3aed)}
+.card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);border-radius:26px;padding:20px}
+input,textarea{font:inherit;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:16px 18px;font-size:21px;outline:none;width:100%}
+.muted{color:#93a0b4}
+.tabs{display:flex;gap:10px;padding:0 22px 14px}
+.tabs button{flex:1}
+.tabs button.on{background:#fff;color:#0b0f17}

@@ -1,0 +1,18 @@
+<!doctype html><html lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<style>
+video{width:100%;max-height:62vh;background:#000;display:block}
+#list{padding:12px 22px 30px;display:flex;flex-direction:column;gap:10px}
+.it{display:flex;align-items:center;gap:14px;font-size:20px;cursor:pointer}.it.on{outline:2px solid #7c3aed}
+.empty{text-align:center;padding:80px 30px;font-size:22px}
+</style></head><body>
+<div class="top"><h1>🎞 المشغّل</h1><button class="primary" onclick="pick.click()">+ فيديو / موسيقى</button></div>
+<input id="pick" type="file" accept="video/*,audio/*" multiple hidden>
+<video id="v" controls playsinline></video>
+<div id="list"><div class="empty muted">اختار فيديوهات ولا أغاني من جوالك</div></div>
+<script>
+let items=[],cur=-1;const v=document.getElementById('v');
+pick.onchange=()=>{const first=items.length;items=items.concat([...pick.files].map(f=>({n:f.name,u:URL.createObjectURL(f),a:f.type.startsWith('audio')})));render();if(cur<0)playI(first)};
+function render(){list.innerHTML='';items.forEach((it,i)=>{const d=document.createElement('div');d.className='card it'+(i==cur?' on':'');d.textContent=(it.a?'🎵 ':'🎬 ')+it.n;d.onclick=()=>playI(i);list.appendChild(d)})}
+function playI(i){cur=i;v.src=items[i].u;v.play();render()}
+v.onended=()=>{if(cur+1<items.length)playI(cur+1)};
+</script></body></html>

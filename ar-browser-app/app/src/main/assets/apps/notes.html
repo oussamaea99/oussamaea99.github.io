@@ -1,0 +1,30 @@
+<!doctype html><html lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<style>
+#list{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:8px 22px 30px}
+.note{min-height:150px;font-size:19px;white-space:pre-wrap;overflow:hidden;position:relative}
+.note .d{font-size:14px;margin-top:10px}
+.note:nth-child(4n+1){background:rgba(250,204,21,.16)} .note:nth-child(4n+2){background:rgba(59,130,246,.18)}
+.note:nth-child(4n+3){background:rgba(236,72,153,.16)} .note:nth-child(4n){background:rgba(34,197,94,.16)}
+#ed{position:fixed;inset:0;background:#0b0f17;display:none;flex-direction:column;padding:22px;gap:14px}
+#ed textarea{flex:1;resize:none;font-size:23px;line-height:1.6}
+.row{display:flex;gap:12px}.row button{flex:1}
+.empty{text-align:center;padding:80px 30px;font-size:21px}
+</style></head><body>
+<div class="top"><h1>📝 ملاحظات</h1><button class="primary" onclick="openNote(-1)">+ جديدة</button></div>
+<div id="list"></div>
+<div id="ed"><textarea id="tx" placeholder="كتب هنا…"></textarea>
+<div class="row"><button class="primary" onclick="save()">حفظ</button><button onclick="del()">🗑 حذف</button><button onclick="closeEd()">رجوع</button></div></div>
+<script>
+let notes=JSON.parse(localStorage.notes||'[]'),cur=-1;
+function store(){localStorage.notes=JSON.stringify(notes)}
+function render(){const l=document.getElementById('list');l.innerHTML='';
+ if(!notes.length){l.outerHTML;l.innerHTML='<div class="empty muted" style="grid-column:1/3">ما كاين حتى ملاحظة. ضغط «+ جديدة»</div>';return}
+ notes.forEach((n,i)=>{const d=document.createElement('div');d.className='card note';d.textContent=n.t.slice(0,160);
+  const s=document.createElement('div');s.className='d muted';s.textContent=new Date(n.at).toLocaleString('ar-MA');d.appendChild(s);
+  d.onclick=()=>openNote(i);l.appendChild(d)})}
+function openNote(i){cur=i;document.getElementById('tx').value=i<0?'':notes[i].t;document.getElementById('ed').style.display='flex';document.getElementById('tx').focus()}
+function closeEd(){document.getElementById('ed').style.display='none'}
+function save(){const t=document.getElementById('tx').value.trim();if(t){if(cur<0)notes.unshift({t,at:Date.now()});else notes[cur]={t,at:Date.now()}}store();render();closeEd()}
+function del(){if(cur>=0){notes.splice(cur,1);store()}render();closeEd()}
+render();
+</script></body></html>

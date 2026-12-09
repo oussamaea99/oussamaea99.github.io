@@ -52,6 +52,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -106,6 +107,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lateinit var card: CurveCard
         lateinit var grip: View
         lateinit var shapeIcon: TextView
+        var app: App? = null       // shown as this app (title + icon) instead of an address bar
+        lateinit var titleBox: LinearLayout
         var appear = 0f            // 0 → 1 while the window opens (it grows in)
         var pan = 0f               // where its sound should come from: -1 left … 1 right
         var gain = 1f              // quieter when far away
@@ -122,7 +125,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     /** A site in the app menu. desktop: the site only works with a computer browser (e.g. WhatsApp Web). */
-    private data class App(val label: String, val url: String, val domain: String, val desktop: Boolean = false)
+    private data class App(
+        val label: String, val url: String, val domain: String, val desktop: Boolean = false,
+        val icon: String? = null, val color: Int = 0          // built-in apps: drawn icon instead of a site logo
+    )
+    private val builtIn = "file:///android_asset/apps/"
 
     private val apps = listOf(
         App("يوتيوب", "https://m.youtube.com", "youtube.com"),
@@ -140,8 +147,39 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         App("نتفليكس", "https://www.netflix.com", "netflix.com"),
         App("تويتش", "https://m.twitch.tv", "twitch.tv"),
         App("ويكيبيديا", "https://ar.m.wikipedia.org", "wikipedia.org"),
-        App("خرائط", "https://www.google.com/maps", "maps.google.com")
+        App("خرائط", "https://www.google.com/maps", "maps.google.com"),
+        // apps that live inside this app (no website needed)
+        App("ملاحظات", builtIn + "notes.html", "", icon = "edit_note", color = 0xFFF59E0B.toInt()),
+        App("حاسبة", builtIn + "calc.html", "", icon = "calculate", color = 0xFF6B7280.toInt()),
+        App("الساعة", builtIn + "clock.html", "", icon = "schedule", color = 0xFF7C3AED.toInt()),
+        App("الطقس", builtIn + "weather.html", "", icon = "wb_sunny", color = 0xFF0EA5E9.toInt()),
+        App("الصور", builtIn + "photos.html", "", icon = "photo_library", color = 0xFFEC4899.toInt()),
+        App("المشغّل", builtIn + "player.html", "", icon = "play_circle", color = 0xFFEF4444.toInt())
     )
+
+    /** Which app a web address belongs to (so a restored window shows as that app). */
+    private fun appFor(url: String): App? {
+        apps.filter { url.startsWith(it.url) }.maxByOrNull { it.url.length }?.let { return it }
+        val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
+        if (host.isEmpty()) return null
+        return apps.firstOrNull { it.domain.isNotEmpty() && (host == it.domain || host.endsWith("." + it.domain)) }
+    }
+
+    /** The app's icon: a drawn symbol on a coloured tile, or the site's logo on white. */
+    private fun appIcon(a: App, size: Int, radius: Float): View =
+        if (a.icon != null) iconView(a.icon, size / 7f).apply {
+            background = GradientDrawable(Orientation.TL_BR, intArrayOf(a.color, darker(a.color))).apply { cornerRadius = radius }
+        } else ImageView(this).apply {
+            background = GradientDrawable().apply { cornerRadius = radius; setColor(Color.WHITE) }
+            clipToOutline = true
+            val pad = size / 5
+            setPadding(pad, pad, pad, pad)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            loadIcon(a.domain) { setImageBitmap(it) }
+        }
+
+    private fun darker(c: Int) = Color.rgb(Color.red(c) * 6 / 10, Color.green(c) * 6 / 10, Color.blue(c) * 6 / 10)
+
     // Online gallery: Poly Haven's free (CC0) 360° photos, fetched on the phone when asked for
     private val phUA = "ARBrowserApp/0.4 (personal floating-screens app)"
     private val pool = Executors.newFixedThreadPool(4)
@@ -281,7 +319,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         "mic" to "🎙", "vrpano" to "🥽", "theaters" to "🎬", "view_in_ar" to "🏠", "dashboard" to "🗂",
         "graphic_eq" to "🎵", "surround_sound" to "🎧", "gesture" to "👋", "view_quilt" to "▦",
         "open_in_full" to "⤢", "movie" to "🎞", "volume_off" to "🔇", "waves" to "🌊", "water_drop" to "💧",
-        "air" to "💨", "local_fire_department" to "🔥", "nights_stay" to "🌙"
+        "air" to "💨", "local_fire_department" to "🔥", "nights_stay" to "🌙",
+        "edit_note" to "📝", "calculate" to "🧮", "schedule" to "⏰", "wb_sunny" to "☀️", "photo_library" to "🖼",
+        "play_circle" to "▶️", "language" to "🌐"
     )
 
     private fun iconView(name: String, sp: Float, color: Int = Color.WHITE) = TextView(this).apply {
@@ -613,11 +653,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         bar.addView(iconView("arrow_back", 22f).apply { setOnClickListener { if (web.canGoBack()) web.goBack() } }, LinearLayout.LayoutParams(96, 96))
         bar.addView(urlBox, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(10, 0, 10, 0) })
+        // app title (icon + name) in place of the address; long press shows the address again
+        s.titleBox = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setOnLongClickListener { setApp(s, null); hint("وضع المتصفح: تقدر تكتب رابط"); true }
+        }
+        bar.addView(s.titleBox, LinearLayout.LayoutParams(0, 96, 1f).apply { setMargins(10, 0, 10, 0) })
         bar.addView(iconView("refresh", 22f).apply { setOnClickListener { web.reload() } }, LinearLayout.LayoutParams(96, 96))
         urlBox.setOnEditorActionListener { _, _, _ -> go(s, urlBox.text.toString()); true }
         card.addView(bar, LinearLayout.LayoutParams(-1, -2))
         setupWeb(s)
         card.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        setApp(s, appFor(url))
 
         // under the window: close · grab bar · shape (like a headset's window controls)
         val chrome = LinearLayout(this).apply { gravity = Gravity.CENTER }
@@ -734,12 +782,26 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-        web.webChromeClient = WebChromeClient()
+        web.settings.allowFileAccess = true                       // the built-in apps are files inside this app
+        web.webChromeClient = object : WebChromeClient() {
+            // <input type=file> in a page (photos / player apps, uploads on sites): open the phone's picker
+            override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCb?.onReceiveValue(null)
+                fileCb = cb
+                return try {
+                    val i = params.createIntent()
+                    if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(i, PICK_FILE)
+                    true
+                } catch (e: Exception) { fileCb = null; false }
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             // "open in the app" links (intent://, tiktok://, …) would fail here: ignore them
             override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
                 val sc = req.url.scheme
-                return !(sc == "http" || sc == "https")
+                return !(sc == "http" || sc == "https" || sc == "file" || sc == "blob" || sc == "data" || sc == "about")
             }
             override fun onPageFinished(v: WebView, url: String) {
                 if (!s.urlBox.hasFocus()) s.urlBox.setText(url)
@@ -825,7 +887,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val main = LinearLayout(this)
         addDock(main, "apps", "تطبيقات") { showApps() }
         addDock(main, "landscape", "بيئات") { showEnvs() }
-        addDock(main, "add", "شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p) }
+        addDock(main, "add", "شاشة") { val (y, p) = facing(); addScreen("https://www.google.com", y, p)?.let { setApp(it, null) } }
         micIcon = addDock(main, "mic", "تكلّم") { startVoice() }
         handIcon = addDock(main, "pan_tool", "اليد") { toggleHands() }
         addDock(main, "tune", "المزيد") { tuneRow.visibility = if (tuneRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
@@ -875,24 +937,37 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             val (y, p) = facing(); addScreen("about:blank", y, p) ?: return
         } else selected!!
         s.web.settings.userAgentString = if (a.desktop) desktopUA else s.mobileUA
+        setApp(s, a)
         s.web.loadUrl(a.url)
+    }
+
+    /** Make a window look like an app (its icon and name on top) or like a browser (address bar). */
+    private fun setApp(s: Screen, a: App?) {
+        s.app = a
+        s.urlBox.visibility = if (a == null) View.VISIBLE else View.GONE
+        s.titleBox.visibility = if (a == null) View.GONE else View.VISIBLE
+        s.titleBox.removeAllViews()
+        if (a == null) return
+        s.titleBox.addView(appIcon(a, 64, 18f), LinearLayout.LayoutParams(64, 64))
+        s.titleBox.addView(TextView(this).apply {
+            text = a.label; textSize = 16f; setTextColor(Color.WHITE); setPadding(18, 0, 0, 0)
+        })
     }
 
     // ---------------- menus: apps and surroundings ----------------
 
     private fun showApps() {
-        val cells = apps.map { a ->
-            val icon = ImageView(this).apply {
-                background = GradientDrawable().apply { cornerRadius = 44f; setColor(Color.WHITE) }
-                clipToOutline = true
-                elevation = 6f
-                setPadding(30, 30, 30, 30)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }
-            loadIcon(a.domain) { icon.setImageBitmap(it) }
+        val cells = apps.sortedBy { if (it.icon != null) 0 else 1 }.map { a ->
+            val icon = appIcon(a, 160, 44f).apply { elevation = 6f }
             cell(icon, 160, 160, a.label, { openApp(a, newScreen = false) }, { openApp(a, newScreen = true) })
+        }.toMutableList()
+        val browser = iconView("language", 30f).apply {
+            background = GradientDrawable(Orientation.TL_BR, intArrayOf(0xFF2563EB.toInt(), 0xFF1E3A8A.toInt())).apply { cornerRadius = 44f }
         }
-        showSheet("التطبيقات", "اضغط مطوّل لفتحه في شاشة جديدة", 4, cells)
+        cells.add(cell(browser, 160, 160, "المتصفح", {
+            closeSheet(); val (y, p) = facing(); addScreen("https://www.google.com", y, p)?.let { setApp(it, null) }
+        }, null))
+        showSheet("التطبيقات", "اضغط مطوّل لفتح التطبيق في شاشة جديدة", 4, cells)
     }
 
     private fun showEnvs() {
@@ -947,7 +1022,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         return box.also { it.layoutParams = GridLayout.LayoutParams().apply { width = w; height = w / 2; setMargins(10, 10, 10, 10) } }
     }
 
-    private fun cell(img: ImageView, w: Int, h: Int, label: String, click: () -> Unit, longClick: (() -> Unit)?): View {
+    private fun cell(img: View, w: Int, h: Int, label: String, click: () -> Unit, longClick: (() -> Unit)?): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1172,6 +1247,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(req, res, data)
+        if (req == PICK_FILE) {
+            val cb = fileCb; fileCb = null
+            val clip = data?.clipData
+            val list = if (res != RESULT_OK) null
+                else if (clip != null) Array(clip.itemCount) { clip.getItemAt(it).uri }
+                else data?.data?.let { arrayOf(it) }
+            cb?.onReceiveValue(list)
+            return
+        }
         val uri = data?.data
         if (req == PICK_VIDEO && res == RESULT_OK && uri != null) { playVideo(uri); return }
         if (req != PICK || res != RESULT_OK || uri == null) return
@@ -1247,6 +1331,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private var fileCb: ValueCallback<Array<Uri>>? = null
     private var player: MediaPlayer? = null
     private var videoReady = false
 
@@ -1565,7 +1650,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             has("قرب") -> selected?.let { animateTo(it, it.yaw, it.pitch, (it.dist - 0.6f).coerceAtLeast(0.8f), it.worldW) }
             has("قدامي", "جيبها") -> selected?.let { val (y, p) = facing(); animateTo(it, y, p, it.dist, it.worldW) }
             has("رتب", "ترتيب", "نظم") -> arrange()
-            has("شاشه جديده", "زيد شاشه") -> { val (y, p) = facing(); addScreen("https://www.google.com", y, p) }
+            has("شاشه جديده", "زيد شاشه") -> { val (y, p) = facing(); addScreen("https://www.google.com", y, p)?.let { setApp(it, null) } }
             has("سكر", "اغلق", "سد الشاشه", "حيد") -> selected?.let { closeScreen(it) }
             has("رجوع", "ارجع", "رجع") -> selected?.web?.let { if (it.canGoBack()) it.goBack() }
             else -> {
@@ -1902,7 +1987,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     companion object {
-        private const val PICK = 7; private const val CAM = 8; private const val MIC = 9; private const val PICK_VIDEO = 10
+        private const val PICK = 7; private const val CAM = 8; private const val MIC = 9; private const val PICK_VIDEO = 10; private const val PICK_FILE = 11
 
         /**
          * Sends a page's video/audio through a stereo panner so it seems to come from where the
