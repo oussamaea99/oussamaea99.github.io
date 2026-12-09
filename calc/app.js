@@ -10,14 +10,14 @@ const show = id => document.querySelectorAll('.page').forEach(p => p.classList.t
 let fs, auth, db, uid, rid, key, roomRef, room = {}, msgs = [], lastNotified = Date.now();
 
 // Updates arrive by themselves: the app checks for a new version whenever it comes back on screen
-// (and every 20 minutes). On the calculator it switches at once; inside the chat it waits until you
+// (and every minute). On the calculator it switches at once; inside the chat it waits until you
 // leave the chat, then the next opening already has the new version.
 let updateReady = false;
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => {
     const check = () => reg.update().catch(() => {});
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
-    setInterval(check, 20 * 60000);
+    setInterval(check, 60000);
   }).catch(() => {});
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
